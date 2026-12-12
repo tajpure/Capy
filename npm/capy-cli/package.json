@@ -1,0 +1,42 @@
+{
+  "name": "capy-cli",
+  "version": "0.1.0",
+  "description": "The dashcam for your Mac. Loop-recorded locally, 7-day auto-wipe, ready for any AI.",
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/tajpure/Capy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tajpure/Capy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tajpure/Capy/issues"
+  },
+  "keywords": [
+    "capy",
+    "macos",
+    "mcp",
+    "ai",
+    "memory",
+    "ocr",
+    "dashcam",
+    "local-first",
+    "claude",
+    "cursor"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "bin": {
+    "capy": "bin/capy",
+    "capyd": "bin/capyd"
+  },
+  "files": [
+    "bin/capy",
+    "bin/capyd",
+    "README.md",
+    "LICENSE"
+  ]
+}
