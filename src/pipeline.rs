@@ -85,16 +85,19 @@ struct SpatialStat {
 #[derive(Default)]
 struct AppSpatialState {
     frame_seq: u64,
+    last_global_tick: u64,
     slots: FxHashMap<SpatialKey, SpatialStat>,
 }
 
 pub struct SpatialUiFilter {
+    global_tick: u64,
     apps: FxHashMap<String, AppSpatialState>,
 }
 
 impl SpatialUiFilter {
     pub fn new() -> Self {
         Self {
+            global_tick: 0,
             apps: FxHashMap::default(),
         }
     }
@@ -102,13 +105,22 @@ impl SpatialUiFilter {
     /// Filter out persistent UI chrome (top menu bar, left chat sidebar, browser tab/bookmark bar)
     /// that stays pinned at the same `(App, GridX, GridY, TextHash)` across >= 3 consecutive frames.
     pub fn filter_boxes(&mut self, app_bundle_id: &str, boxes: &[OcrBox]) -> Vec<OcrBox> {
-        if self.apps.len() > 32 && !self.apps.contains_key(app_bundle_id) {
-            self.apps.clear();
+        self.global_tick = self.global_tick.wrapping_add(1);
+        let tick = self.global_tick;
+
+        // LRU eviction of the single stalest app when exceeding 64 tracked apps (prevents cache thrashing)
+        if self.apps.len() >= 64 && !self.apps.contains_key(app_bundle_id) {
+            if let Some(oldest_key) = self
+                .apps
+                .iter()
+                .min_by_key(|(_, st)| st.last_global_tick)
+                .map(|(k, _)| k.clone())
+            {
+                self.apps.remove(&oldest_key);
+            }
         }
-        let state = self
-            .apps
-            .entry(app_bundle_id.to_string())
-            .or_default();
+        let state = self.apps.entry(app_bundle_id.to_string()).or_default();
+        state.last_global_tick = tick;
         state.frame_seq = state.frame_seq.wrapping_add(1);
         let cur_seq = state.frame_seq;
 
@@ -275,6 +287,7 @@ fn canonical_fuzzy_chars(clean: &str) -> Vec<char> {
 
 pub struct FuzzyLineDeduplicator {
     exact_hashes: FxHashSet<u64>,
+    verdicts: FxHashMap<u64, u64>,
     recent_signatures: VecDeque<NgramSignature>,
 }
 
@@ -282,12 +295,14 @@ impl FuzzyLineDeduplicator {
     pub fn new() -> Self {
         Self {
             exact_hashes: FxHashSet::default(),
+            verdicts: FxHashMap::default(),
             recent_signatures: VecDeque::with_capacity(L3_RECENT_WINDOW),
         }
     }
 
     pub fn clear(&mut self) {
         self.exact_hashes.clear();
+        self.verdicts.clear();
         self.recent_signatures.clear();
     }
 
@@ -312,6 +327,21 @@ impl FuzzyLineDeduplicator {
 
         // Fast path: exact canonical FxHash match across entire session (ignores minor OCR space/punct jitter)
         let line_hash = fx_hash(&chars);
+        // A test can go PASS -> FAIL -> PASS during a single capture.
+        // Keep the latest verdict for its line even when the rest is identical.
+        if clean.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            matches!(
+                word,
+                "PASS" | "FAIL" | "PASSED" | "FAILED" | "通过" | "失败"
+            )
+        }) {
+            let key = clean
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|s| !matches!(*s, "PASS" | "FAIL" | "PASSED" | "FAILED" | "通过" | "失败"))
+                .collect::<String>();
+            return (self.verdicts.insert(fx_hash(&key), line_hash) != Some(line_hash))
+                .then_some(clean);
+        }
         if self.exact_hashes.contains(&line_hash) {
             return None;
         }
@@ -354,7 +384,7 @@ impl FuzzyLineDeduplicator {
                 .push_back(NgramSignature::ShortBigrams(bigrams));
             Some(clean)
         } else {
-            // 1..=3 char short title: exact FxHash match only (prevents merging "报价" and "报销")
+            // 1..=3 char short title: exact FxHash match only (prevents merging distinct short terms)
             self.exact_hashes.insert(line_hash);
             Some(clean)
         }
@@ -372,11 +402,11 @@ pub fn boxes_to_ordered_lines(boxes: &[OcrBox]) -> Vec<String> {
     let mut sorted: Vec<&OcrBox> = boxes.iter().collect();
     sorted.sort_by(|a, b| {
         // Band boxes within 1.5% vertical screen height onto the same horizontal reading line
-        let band_a = (a.y / 0.015).round() as i32;
-        let band_b = (b.y / 0.015).round() as i32;
-        band_a
-            .cmp(&band_b)
-            .then_with(|| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
+        let ya = if a.y.is_finite() { a.y } else { 0.0 };
+        let yb = if b.y.is_finite() { b.y } else { 0.0 };
+        let band_a = (ya / 0.015).round() as i32;
+        let band_b = (yb / 0.015).round() as i32;
+        band_a.cmp(&band_b).then_with(|| a.x.total_cmp(&b.x))
     });
 
     let mut lines = Vec::with_capacity(sorted.len());
@@ -402,11 +432,14 @@ struct SessionKey {
 }
 
 pub struct FlushedSessionBatch {
+    pub(crate) existing: Option<i64>,
     pub session: NewSession,
     pub frames: Vec<NewFrame>,
 }
 
 struct ActiveBuffer {
+    existing: Option<i64>,
+    dirty_since: Option<(i64, std::time::Instant)>,
     key: SessionKey,
     app_name: String,
     window_title: Option<String>,
@@ -417,6 +450,18 @@ struct ActiveBuffer {
     started_at: i64,
     last_updated_at: i64,
     frames: Vec<NewFrame>,
+}
+
+pub struct Observation<'a> {
+    pub now_ts: i64,
+    pub app_bundle_id: &'a str,
+    pub app_name: &'a str,
+    pub window_title: Option<&'a str>,
+    pub url: Option<&'a str>,
+    pub context_anchor: Option<&'a str>,
+    pub raw_boxes: &'a [OcrBox],
+    pub frame_record: Option<NewFrame>,
+    pub visible_text: Option<&'a str>,
 }
 
 pub struct CleaningPipeline {
@@ -434,22 +479,19 @@ impl CleaningPipeline {
         }
     }
 
-    /// Ingest a captured frame's OCR boxes and metadata through L2 -> L3 -> L4.
-    /// Returns `Some(FlushedSessionBatch)` whenever a prior or current session hits a flush trigger:
-    /// 1. App or URL/window key changed
-    /// 2. Session duration >= 5 minutes (300s)
-    /// 3. Session accumulated characters >= 4,000
-    pub fn ingest_frame(
-        &mut self,
-        now_ts: i64,
-        app_bundle_id: &str,
-        app_name: &str,
-        window_title: Option<&str>,
-        url: Option<&str>,
-        context_anchor: Option<&str>,
-        raw_boxes: &[OcrBox],
-        frame_record: Option<NewFrame>,
-    ) -> Vec<FlushedSessionBatch> {
+    /// A single observation can finish both a prior session and a new, long one.
+    pub fn ingest(&mut self, frame: Observation<'_>) -> Vec<FlushedSessionBatch> {
+        let Observation {
+            now_ts,
+            app_bundle_id,
+            app_name,
+            window_title,
+            url,
+            context_anchor,
+            raw_boxes,
+            frame_record,
+            visible_text,
+        } = frame;
         let mut flushed = Vec::new();
 
         let primary_locator = url
@@ -463,10 +505,12 @@ impl CleaningPipeline {
             window_or_url_key: primary_locator,
         };
 
-        // Trigger 1 & 2: Check if active session belongs to a different window/URL or exceeded 5 minutes
+        // A tab, shell or chat may change projects without changing its window title.
         let should_flush_existing = match &self.active {
             Some(buf) => {
-                buf.key != incoming_key || (now_ts - buf.started_at) >= L4_MAX_DURATION_SECS
+                buf.key != incoming_key
+                    || buf.context_anchor.as_deref() != context_anchor
+                    || (now_ts - buf.started_at) >= L4_MAX_DURATION_SECS
             }
             None => false,
         };
@@ -478,10 +522,21 @@ impl CleaningPipeline {
         }
 
         // L2: Strip persistent spatial UI chrome for this app
-        let l2_boxes = self.l2_filter.filter_boxes(app_bundle_id, raw_boxes);
+        let ordered_lines = if let Some(text) = visible_text {
+            text.lines().map(str::to_owned).collect()
+        } else {
+            let boxes = self.l2_filter.filter_boxes(app_bundle_id, raw_boxes);
+            // Spatial history spans visits. Identical text at the same
+            // coordinates may be a document reopened after a pause. Never
+            // let that heuristic erase the only evidence of a new visit.
+            if self.active.is_none() && boxes.is_empty() {
+                boxes_to_ordered_lines(raw_boxes)
+            } else {
+                boxes_to_ordered_lines(&boxes)
+            }
+        };
 
         // L3: Sort reading order & apply NFKC + FxHash + Trigram/Bigram Jaccard deduplication
-        let ordered_lines = boxes_to_ordered_lines(&l2_boxes);
         let mut novel_lines = Vec::new();
         let mut added_chars = 0_usize;
         for line in ordered_lines {
@@ -491,14 +546,13 @@ impl CleaningPipeline {
             }
         }
 
-        if novel_lines.is_empty() && frame_record.is_none() {
-            if let Some(buf) = &mut self.active {
-                buf.last_updated_at = now_ts;
-            }
+        if novel_lines.is_empty() && (frame_record.is_none() || self.active.is_none()) {
             return flushed;
         }
 
         let buf = self.active.get_or_insert_with(|| ActiveBuffer {
+            existing: None,
+            dirty_since: None,
             key: incoming_key,
             app_name: app_name.to_string(),
             window_title: window_title.map(|s| s.to_string()),
@@ -511,15 +565,14 @@ impl CleaningPipeline {
             frames: Vec::new(),
         });
 
+        buf.dirty_since
+            .get_or_insert_with(|| (now_ts, std::time::Instant::now()));
         buf.last_updated_at = now_ts;
         if buf.window_title.is_none() && window_title.is_some() {
             buf.window_title = window_title.map(|s| s.to_string());
         }
         if buf.url.is_none() && url.is_some() {
             buf.url = url.map(|s| s.to_string());
-        }
-        if buf.context_anchor.is_none() && context_anchor.is_some() {
-            buf.context_anchor = context_anchor.map(|s| s.to_string());
         }
 
         buf.char_count += added_chars;
@@ -539,33 +592,31 @@ impl CleaningPipeline {
     }
 
     /// Trigger 4: Flush active buffer on user idle, lock screen, privacy circuit-breaker, or shutdown.
-    pub fn flush(&mut self, now_ts: i64) -> Option<FlushedSessionBatch> {
-        let buf = self.active.take()?;
+    pub fn flush(&mut self, _now_ts: i64) -> Option<FlushedSessionBatch> {
+        let mut buf = self.active.take()?;
         self.l3_dedup.clear();
-
-        if buf.lines.is_empty() {
-            return None;
-        }
-
-        let content = buf.lines.join("\n");
-        let token_estimate = estimate_tokens(&content);
-        let ended_at = buf.last_updated_at.max(buf.started_at).max(now_ts);
-
+        buf.dirty_since?;
         Some(FlushedSessionBatch {
-            session: NewSession {
-                source_type: "screen".to_string(),
-                app_bundle_id: buf.key.app_bundle_id,
-                app_name: buf.app_name,
-                window_title: buf.window_title,
-                url: buf.url,
-                context_anchor: buf.context_anchor,
-                content,
-                token_estimate,
-                started_at: buf.started_at,
-                ended_at,
-            },
-            frames: buf.frames,
+            existing: buf.existing,
+            session: buf.session(),
+            frames: std::mem::take(&mut buf.frames),
         })
+    }
+
+    pub(crate) fn dirty_since(&self) -> Option<(i64, std::time::Instant)> {
+        self.active.as_ref()?.dirty_since
+    }
+
+    // Keep deduplication and pending frames intact until the transaction succeeds.
+    pub(crate) fn checkpoint(&mut self, db: &mut crate::db::CapyDb) -> anyhow::Result<Option<i64>> {
+        let Some(buf) = self.active.as_mut().filter(|b| b.dirty_since.is_some()) else {
+            return Ok(None);
+        };
+        let id = db.write_capture(buf.existing, &buf.session(), &buf.frames)?;
+        buf.existing = Some(id);
+        buf.frames.clear();
+        buf.dirty_since = None;
+        Ok(Some(id))
     }
 
     pub fn has_active_buffer(&self) -> bool {
@@ -582,5 +633,23 @@ impl CleaningPipeline {
 impl Default for CleaningPipeline {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl ActiveBuffer {
+    fn session(&self) -> NewSession {
+        let content = self.lines.join("\n");
+        NewSession {
+            source_type: "screen".into(),
+            app_bundle_id: self.key.app_bundle_id.clone(),
+            app_name: self.app_name.clone(),
+            window_title: self.window_title.clone(),
+            url: self.url.clone(),
+            context_anchor: self.context_anchor.clone(),
+            token_estimate: estimate_tokens(&content),
+            content,
+            started_at: self.started_at,
+            ended_at: self.last_updated_at.max(self.started_at),
+        }
     }
 }

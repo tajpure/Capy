@@ -1,33 +1,20 @@
 # capy-cli
 
-**Capy — The dashcam for your Mac.** Loop-recorded locally, 7-day auto-wipe, ready for any AI via MCP.
+**Sync the context you see to your AI.**
 
-This npm package ships prebuilt native macOS Apple Silicon (`arm64`) binaries for `capy` and `capyd` with zero postinstall downloads.
+Capy connects the chats, web pages and terminal output you’ve seen across your Mac, syncing your real working context to any AI agent on demand. Search original text or replay saved screenshots in Shuttle.
 
-## Install
+This package includes native builds of `capy`, `capyd` and Capy Shuttle for Apple Silicon Macs running macOS 14 or later.
 
-```bash
+```sh
 npm install -g capy-cli
+capy setup
 ```
 
-## Quick Start
+Run `capy mode` to choose Full, Balanced or Lite. Run `capy mode balanced` before setup for text without screenshots.
 
-```bash
-# Auto-discover Claude Code, Claude Desktop, Codex, Antigravity & Cursor and wire up MCP
-capy init
+Review retention, decide whether to start capture and choose which assistants can query your history through MCP. Run `capy setup --preview` to inspect settings without making changes.
 
-# Start background dashcam daemon (`capyd`)
-capy start --request-permissions
+New installations use Full mode and retain local screenshots for 7 days. MCP image sharing is off by default. The history database is encrypted locally. Connected clients may forward retrieved content to their model providers.
 
-# Check status
-capy status
-```
-
-## Documentation
-
-See the main repository for full documentation, privacy controls, and CLI reference:
-https://github.com/tajpure/Capy
-
-## License
-
-GPL-3.0-only
+[Product guide](https://github.com/tajpure/Capy/blob/main/docs/product-guide.md) · [中文说明](https://github.com/tajpure/Capy/blob/main/docs/product-guide.zh-CN.md) · [GPL-3.0-only](https://github.com/tajpure/Capy/blob/main/LICENSE)

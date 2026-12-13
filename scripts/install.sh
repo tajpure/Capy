@@ -25,6 +25,14 @@ check_platform() {
   if [ "$arch" != "arm64" ]; then
     err "Capy prebuilt binaries currently support Apple Silicon (arm64) only (detected: $arch)."
   fi
+
+  if command -v sw_vers >/dev/null 2>&1; then
+    macos_ver="$(sw_vers -productVersion)"
+    macos_major="$(printf '%s' "$macos_ver" | awk -F '.' '{print $1}')"
+    if [ -n "$macos_major" ] && [ "$macos_major" -lt 14 ] 2>/dev/null; then
+      err "Capy requires macOS 14.0 (Sonoma) or newer (detected: macOS ${macos_ver})."
+    fi
+  fi
 }
 
 resolve_version() {
@@ -48,20 +56,31 @@ resolve_version() {
 main() {
   check_platform
 
-  command -v curl >/dev/null 2>&1 || err "curl is required."
   command -v tar >/dev/null 2>&1 || err "tar is required."
   command -v shasum >/dev/null 2>&1 || err "shasum is required."
-
-  tag="$(resolve_version)"
-  archive="capy-${tag}-${TARGET}.tar.gz"
-  base_url="https://github.com/${REPO}/releases/download/${tag}"
-
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
-  say "🦫 Installing Capy ${tag} (${TARGET})..."
-  curl -fsSL "${base_url}/${archive}" -o "${tmp_dir}/${archive}"
-  curl -fsSL "${base_url}/${archive}.sha256" -o "${tmp_dir}/${archive}.sha256"
+  setup=no
+  if [ "${1:-}" = "--setup" ]; then
+    setup=yes
+    shift
+  fi
+  if [ "${1:-}" = "--offline" ] && [ "$#" -eq 2 ]; then
+    archive=capy.tar.gz
+    cp "$2" "$tmp_dir/$archive"
+    cp "$2.sha256" "$tmp_dir/$archive.sha256"
+  elif [ "$#" -eq 0 ]; then
+    command -v curl >/dev/null 2>&1 || err "curl is required."
+    tag="$(resolve_version)"
+    archive="capy-${tag}-${TARGET}.tar.gz"
+    base_url="https://github.com/${REPO}/releases/download/${tag}"
+    say "Installing Capy ${tag} (${TARGET})..."
+    curl -fsSL "${base_url}/${archive}" -o "${tmp_dir}/${archive}"
+    curl -fsSL "${base_url}/${archive}.sha256" -o "${tmp_dir}/${archive}.sha256"
+  else
+    err "Usage: install.sh [--setup] [--offline ARCHIVE]"
+  fi
 
   expected_sha="$(awk '{print $1}' "${tmp_dir}/${archive}.sha256")"
   actual_sha="$(shasum -a 256 "${tmp_dir}/${archive}" | awk '{print $1}')"
@@ -73,12 +92,14 @@ main() {
   mkdir -p "$INSTALL_DIR"
   install -m 755 "${tmp_dir}/capy" "${INSTALL_DIR}/capy"
   install -m 755 "${tmp_dir}/capyd" "${INSTALL_DIR}/capyd"
+  for app in CapydMenu.app CapyShuttle.app; do
+    if [ -d "${tmp_dir}/${app}" ]; then
+      rm -rf "${INSTALL_DIR}/${app}"
+      cp -R "${tmp_dir}/${app}" "${INSTALL_DIR}/${app}"
+    fi
+  done
 
-  # Clear quarantine attribute if set by macOS
-  xattr -d com.apple.quarantine "${INSTALL_DIR}/capy" 2>/dev/null || true
-  xattr -d com.apple.quarantine "${INSTALL_DIR}/capyd" 2>/dev/null || true
-
-  say "✅ Installed capy and capyd to ${INSTALL_DIR}"
+  say "✅ Installed Capy to ${INSTALL_DIR}"
 
   case ":$PATH:" in
     *":${INSTALL_DIR}:"*) ;;
@@ -90,10 +111,18 @@ main() {
   esac
 
   say ""
-  say "Next steps:"
-  say "  capy init"
-  say "  capy start --request-permissions"
-  say "  capy status"
+  if [ "$setup" = yes ]; then
+    if [ -t 0 ]; then
+      "$INSTALL_DIR/capy" setup
+    elif [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
+      "$INSTALL_DIR/capy" setup </dev/tty
+    else
+      "$INSTALL_DIR/capy" setup --preview
+    fi
+  else
+    say "Preview settings: \"$INSTALL_DIR/capy\" setup --preview"
+    say "Get started: \"$INSTALL_DIR/capy\" setup"
+  fi
 }
 
 main "$@"

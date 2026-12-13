@@ -1,10 +1,10 @@
 class Capy < Formula
-  desc "The dashcam for your Mac. Loop-recorded locally, 7-day auto-wipe, ready for any AI"
+  desc "Local cross-window context sharing tool for macOS"
   homepage "https://github.com/tajpure/Capy"
   version "0.1.0"
   license "GPL-3.0-only"
 
-  depends_on :macos
+  depends_on macos: :sonoma
   depends_on arch: :arm64
 
   url "https://github.com/tajpure/Capy/releases/download/v#{version}/capy-v#{version}-aarch64-apple-darwin.tar.gz"
@@ -12,13 +12,16 @@ class Capy < Formula
 
   def install
     bin.install "capy", "capyd"
+    libexec.install "CapydMenu.app" if File.directory?("CapydMenu.app")
+    libexec.install "CapyShuttle.app" if File.directory?("CapyShuttle.app")
   end
 
   def caveats
     <<~EOS
-      To configure MCP for Claude / Codex / Antigravity / Cursor and start Capy:
-        capy init
+      Start Capy (first run auto-initializes the encrypted DB), then grant MCP access
+      to the AI clients you choose (Claude / Codex / Antigravity / Cursor):
         capy start --request-permissions
+        capy grant
 
       Or manage the background daemon via Homebrew services:
         brew services start capy

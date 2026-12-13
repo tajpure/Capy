@@ -1,0 +1,144 @@
+import Foundation
+import Darwin
+
+/// Reads only the daemon lock and aggregate heartbeat. Opening the menu must
+/// never flush a session, start capture or ask Keychain for the database key.
+struct CaptureStatus: Equatable {
+    enum Kind { case running, sleeping, stopped, problem, starting }
+    let kind: Kind
+    let title: String
+    let savedAt: Date?
+    let hasOwner: Bool
+    let missingPermission: MissingPermission?
+
+    enum MissingPermission {
+        case screen, accessibility, both, unknown
+
+        var title: String {
+            switch self {
+            case .screen: return label("Screen Recording permission needed", "需要屏幕录制权限")
+            case .accessibility: return label("Accessibility permission needed", "需要辅助功能权限")
+            case .both: return label("Screen Recording and Accessibility needed", "需要屏幕录制和辅助功能权限")
+            case .unknown: return label("Check Screen Recording and Accessibility", "请检查屏幕录制和辅助功能权限")
+            }
+        }
+
+        var settingsTitle: String {
+            switch self {
+            case .screen, .both: return label("Open Screen Recording Settings…", "打开屏幕录制设置…")
+            case .accessibility: return label("Open Accessibility Settings…", "打开辅助功能设置…")
+            case .unknown: return label("Open Privacy & Security…", "打开隐私与安全性…")
+            }
+        }
+
+        var settingsPane: String {
+            switch self {
+            case .screen, .both: return "Privacy_ScreenCapture"
+            case .accessibility: return "Privacy_Accessibility"
+            case .unknown: return "Privacy"
+            }
+        }
+    }
+
+    private static let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    static func label(_ english: String, _ simplifiedChinese: String) -> String {
+        chinese ? simplifiedChinese : english
+    }
+
+    // The service remains up while capture waits for eligible content.
+    var serviceTitle: String {
+        if missingPermission != nil { return Self.label("Waiting for permission", "等待授权") }
+        switch kind {
+        case .running, .sleeping: return Self.label("Running", "运行中")
+        case .starting: return Self.label("Starting…", "启动中…")
+        case .stopped: return Self.label("Stopped", "已停止")
+        case .problem: return Self.label("Needs Attention", "异常")
+        }
+    }
+
+    var savedTitle: String {
+        guard let savedAt else { return Self.label("No recent save reported", "暂无保存记录") }
+        let date: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(savedAt) ? .omitted : .abbreviated
+        return Self.label("Last saved ", "最近保存 ") + savedAt.formatted(date: date, time: .standard)
+    }
+
+    private struct Snapshot: Decodable {
+        let pid: Int32
+        let state: String
+        struct Permissions: Decodable {
+            let screen_capture: Bool
+            let accessibility: Bool
+        }
+        let permissions: Permissions?
+
+        var missingPermission: MissingPermission {
+            guard let permissions else { return .unknown }
+            switch (permissions.screen_capture, permissions.accessibility) {
+            case (false, true): return .screen
+            case (true, false): return .accessibility
+            case (false, false): return .both
+            case (true, true): return .unknown
+            }
+        }
+        let updated_at: TimeInterval
+        let last_saved_at: TimeInterval?
+    }
+
+    private static func owner(_ directory: URL) -> Int32? {
+        let fd = open(directory.appendingPathComponent("capyd.pid").path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              flock(fd, LOCK_SH | LOCK_NB) == -1, errno == EWOULDBLOCK else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let count = Darwin.read(fd, &bytes, bytes.count)
+        guard count > 0, let pid = Int32(String(decoding: bytes.prefix(count), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
+        return pid
+    }
+
+    static func read(directory: URL, now: Date = Date()) -> CaptureStatus {
+        let pid = owner(directory)
+        let url = directory.appendingPathComponent("capyd-status.json")
+        let snapshot = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        func status(_ kind: Kind, _ title: String, missingPermission: MissingPermission? = nil) -> CaptureStatus {
+            let saved = snapshot?.last_saved_at.map { Date(timeIntervalSince1970: $0) }
+            return CaptureStatus(kind: kind, title: title, savedAt: saved, hasOwner: pid != nil,
+                                 missingPermission: missingPermission)
+        }
+        guard let s = snapshot, pid == nil || pid == s.pid else {
+            // Older capyd releases hold the same PID lock but have no heartbeat.
+            if pid != nil { return status(.running, label("Running · No capture details", "运行中 · 暂无采集详情")) }
+            return FileManager.default.fileExists(atPath: url.path)
+                ? status(.problem, label("Cannot read capture status", "无法读取采集状态")) : status(.stopped, label("Stopped", "已停止"))
+        }
+        let age = now.timeIntervalSince1970 - s.updated_at
+        if s.state == "stopped" { return status(.stopped, label("Stopped", "已停止")) }
+        if s.state == "startup_failed" { return status(.problem, label("Could not start capture", "启动失败")) }
+        if s.state == "starting", age < 30, s.pid > 0, kill(s.pid, 0) == 0 {
+            return status(.starting, label("Starting capture…", "启动中…"))
+        }
+        if s.state == "save_failed" { return status(.problem, label("Could not save history", "保存记录失败")) }
+        guard pid != nil else { return status(.problem, label("Capture stopped unexpectedly", "采集意外停止")) }
+        guard age < 35, age >= -5 else { return status(.problem, label("Capture is not responding", "采集无响应")) }
+        func sleeping(_ reason: String, _ chineseReason: String) -> CaptureStatus {
+            return status(.sleeping, chinese ? "休眠中 · \(chineseReason)" : "Sleeping · \(reason)")
+        }
+        switch s.state {
+        case "recording": return status(.running, label("Recording", "正在采集"))
+        case "idle": return sleeping("Idle", "暂时无操作")
+        case "locked": return sleeping("Screen locked", "屏幕已锁定")
+        case "outside_schedule": return sleeping("Outside schedule", "非采集时段")
+        case "privacy": return sleeping("Privacy filter", "隐私过滤")
+        case "waiting_for_window": return sleeping("Waiting for an eligible window", "等待可采集的窗口")
+        case "waiting_for_text": return sleeping("Waiting for accessible text", "等待可读取的文字")
+        case "no_text": return sleeping("No text recognized · Retrying", "未识别到文字，正在重试")
+        case "video": return sleeping("Video or rapid motion", "视频播放或画面变化过快")
+        case "permission_denied":
+            return status(.problem, s.missingPermission.title, missingPermission: s.missingPermission)
+        case "capture_failed": return status(.problem, label("Capture failed · Retrying", "采集失败 · 正在重试"))
+        default: return status(.problem, label("Capture status unavailable", "无法获取采集状态"))
+        }
+    }
+}

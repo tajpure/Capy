@@ -1,7 +1,8 @@
 use crate::bridge::ContextSnapshot;
-use crate::config::{CapyConfig, WorkScheduleConfig};
+use crate::config::{AnchorRulesConfig, CapyConfig, WorkScheduleConfig};
 use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivacyDecision {
@@ -64,10 +65,10 @@ pub fn evaluate_privacy(
 
     // 7. Sensitive URL interception (banking, payment, password vaults)
     if let Some(url) = ctx.url.as_deref() {
-        let lower_url = url.to_lowercase();
+        let normalized_url = normalize_privacy_text(&percent_decode_full(url));
         for kw in &config.deny_url_keywords {
-            let clean_kw = kw.trim().to_lowercase();
-            if !clean_kw.is_empty() && lower_url.contains(&clean_kw) {
+            let clean_kw = normalize_privacy_text(kw);
+            if !clean_kw.is_empty() && normalized_url.contains(&clean_kw) {
                 return PrivacyDecision::Skip("sensitive_url");
             }
         }
@@ -76,7 +77,7 @@ pub fn evaluate_privacy(
     PrivacyDecision::Allow
 }
 
-fn is_within_work_schedule(sched: &WorkScheduleConfig, now: DateTime<Local>) -> bool {
+pub(crate) fn is_within_work_schedule(sched: &WorkScheduleConfig, now: DateTime<Local>) -> bool {
     if !sched.enabled {
         return true;
     }
@@ -87,10 +88,11 @@ fn is_within_work_schedule(sched: &WorkScheduleConfig, now: DateTime<Local>) -> 
         }
     }
     let Some(start_mins) = parse_hhmm(&sched.start_time) else {
-        return true;
+        // Fail-closed: malformed work schedule must not silently record outside intended hours
+        return false;
     };
     let Some(end_mins) = parse_hhmm(&sched.end_time) else {
-        return true;
+        return false;
     };
     let cur_mins = (now.hour() * 60 + now.minute()) as i32;
 
@@ -113,10 +115,60 @@ fn parse_hhmm(s: &str) -> Option<i32> {
     }
 }
 
-/// Case-insensitive wildcard matcher supporting `*` and `?`.
+/// Normalize text for privacy matching:
+/// - Unicode NFKC (folds fullwidth `１Password` -> `1Password`, compatibility chars)
+/// - Strips zero-width / invisible formatting chars (`\u{200B}`..`\u{200F}`, `\u{FEFF}`, soft hyphen)
+/// - Trims and lowercases
+fn normalize_privacy_text(s: &str) -> String {
+    s.nfkc()
+        .filter(|ch| {
+            !matches!(
+                *ch,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{00AD}'
+            ) && !ch.is_control()
+        })
+        .collect::<String>()
+        .trim()
+        .to_lowercase()
+}
+
+/// Decode standard URL `%XX` percent-encoded sequences (up to 2 passes to catch double-encoding).
+fn percent_decode_full(input: &str) -> String {
+    fn decode_once(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                if let (Some(h), Some(l)) = (hi, lo) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let once = decode_once(input);
+    if once.contains('%') {
+        decode_once(&once)
+    } else {
+        once
+    }
+}
+
+/// Case-insensitive wildcard matcher supporting `*` and `?` with NFKC & zero-width stripping.
 pub fn wildcard_match_ci(pattern: &str, candidate: &str) -> bool {
-    let p: Vec<char> = pattern.trim().to_lowercase().chars().collect();
-    let s: Vec<char> = candidate.trim().to_lowercase().chars().collect();
+    let p: Vec<char> = normalize_privacy_text(pattern).chars().collect();
+    let s: Vec<char> = normalize_privacy_text(candidate).chars().collect();
 
     let (mut pi, mut si) = (0_usize, 0_usize);
     let (mut star_pi, mut star_si) = (None::<usize>, 0_usize);
@@ -150,7 +202,10 @@ pub fn wildcard_match_ci(pattern: &str, candidate: &str) -> bool {
 /// - Code editor / IDE project (`project:<workspace>`)
 /// - Web URL domain or project path (`url:github.com/org/repo` or `domain:docs.rs`)
 /// - IM chat contact or meeting room (`chat:WeChat:<contact>`, `meeting:<title>`)
-pub fn extract_context_anchor(ctx: &ContextSnapshot) -> Option<String> {
+pub fn extract_context_anchor_with_rules(
+    ctx: &ContextSnapshot,
+    rules: &AnchorRulesConfig,
+) -> Option<String> {
     // 1. Check local file/document path for an enclosing `.git` repo
     if let Some(doc) = ctx.document_path.as_deref() {
         let local_path = doc.strip_prefix("file://").unwrap_or(doc);
@@ -188,14 +243,15 @@ pub fn extract_context_anchor(ctx: &ContextSnapshot) -> Option<String> {
     let bundle_lower = ctx.app_bundle_id.to_lowercase();
     let app_lower = ctx.app_name.to_lowercase();
 
+    let matches_any = |patterns: &[String]| -> bool {
+        patterns.iter().any(|pat| {
+            let p = pat.trim().to_lowercase();
+            !p.is_empty() && (bundle_lower.contains(&p) || app_lower.contains(&p))
+        })
+    };
+
     // 3. Check IDE / Editor window title (`file.rs — capy` or `capy - Cursor`)
-    let is_ide = bundle_lower.contains("vscode")
-        || bundle_lower.contains("todesktop")
-        || app_lower.contains("cursor")
-        || app_lower.contains("visual studio code")
-        || bundle_lower.contains("zed")
-        || bundle_lower.contains("xcode")
-        || bundle_lower.contains("jetbrains");
+    let is_ide = matches_any(&rules.ide_apps);
 
     if is_ide {
         if let Some(title) = ctx.window_title.as_deref() {
@@ -220,28 +276,25 @@ pub fn extract_context_anchor(ctx: &ContextSnapshot) -> Option<String> {
         }
     }
 
-    // 4. Meeting & IM apps
-    let is_meeting = bundle_lower.contains("zoom")
-        || bundle_lower.contains("tencent.meeting")
-        || app_lower.contains("zoom")
-        || app_lower.contains("腾讯会议");
-    if is_meeting {
-        if let Some(title) = ctx.window_title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    // 4. Meeting & IM apps (configurable via `config.toml` and `locales/*.toml`)
+    if matches_any(&rules.meeting_apps) {
+        if let Some(title) = ctx
+            .window_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
             return Some(format!("meeting:{}", title));
         }
     }
 
-    let is_im = bundle_lower.contains("xinwechat")
-        || bundle_lower.contains("lark")
-        || bundle_lower.contains("feishu")
-        || bundle_lower.contains("slack")
-        || bundle_lower.contains("telegram")
-        || bundle_lower.contains("discord")
-        || app_lower.contains("wechat")
-        || app_lower.contains("微信")
-        || app_lower.contains("飞书");
-    if is_im {
-        if let Some(title) = ctx.window_title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if matches_any(&rules.im_apps) {
+        if let Some(title) = ctx
+            .window_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
             return Some(format!("chat:{}:{}", ctx.app_name, title));
         }
     }
@@ -274,7 +327,10 @@ fn parse_url_anchor(raw_url: &str) -> Option<String> {
         "figma.com",
         "notion.so",
     ];
-    if project_hosts.iter().any(|h| host == *h || host.ends_with(h)) {
+    if project_hosts
+        .iter()
+        .any(|h| host == *h || host.ends_with(h))
+    {
         let s1 = segments.next();
         let s2 = segments.next();
         if let (Some(a), Some(b)) = (s1, s2) {

@@ -1,0 +1,170 @@
+{"suite": "cargo", "run": 1, "profile": "debug", "passed": 124, "failed": 0, "ignored": 1}
+{"suite": "cargo", "run": 1, "profile": "debug", "stage": "daemon_stress", "passed": 1, "failed": 0, "ticks": 2500, "allowed": 2000, "denied": 500}
+{"suite": "terminal", "run": 1, "stage": "pty", "rows": 12, "cols": 40, "complete_hints": true, "cancel_without_save": true, "applied": "balanced"}
+{"suite": "terminal", "run": 1, "stage": "pty", "rows": 24, "cols": 80, "complete_hints": true, "cancel_without_save": true, "applied": "balanced"}
+{"suite": "terminal", "run": 1, "stage": "pty", "rows": 35, "cols": 120, "complete_hints": true, "cancel_without_save": true, "applied": "balanced"}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "explicit", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "titles", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "case", "anchor": "generic", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 1, "stage": "quality", "by_metadata": {"explicit": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}, "titles": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}, "generic": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}}}
+{"suite": "workflows", "run": 1, "stage": "import", "rows": 100, "added": 100, "seconds": 0.092, "rows_per_s": 1084, "db_bytes": 237568}
+{"suite": "workflows", "run": 1, "stage": "same_import", "turn": 0, "success": 1, "added": 200, "skipped": 0, "total": 300, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 1, "stage": "same_import", "turn": 1, "success": 1, "added": 200, "skipped": 0, "total": 500, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 1, "stage": "same_import", "turn": 2, "success": 1, "added": 200, "skipped": 0, "total": 700, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 1, "stage": "same_import", "turn": 3, "success": 1, "added": 200, "skipped": 0, "total": 900, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 1, "stage": "same_import", "turn": 4, "success": 1, "added": 200, "skipped": 0, "total": 1100, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 1, "stage": "after_import", "exact": true}
+{"suite": "workflows", "run": 1, "stage": "serial", "kind": "allow", "missing": 0}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "allow", "turn": 0, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "allow", "turn": 1, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "allow", "turn": 2, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "allow", "turn": 3, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "allow", "turn": 4, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "serial", "kind": "deny", "missing": 0}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "deny", "turn": 0, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "deny", "turn": 1, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "deny", "turn": 2, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "deny", "turn": 3, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "settings", "kind": "deny", "turn": 4, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 1, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.351, "rows_per_s": 2845, "db_bytes": 1212416}
+{"suite": "workflows", "run": 1, "stage": "archive", "rows": 1000, "encrypted": true, "verified": true, "permissions": "0600"}
+{"suite": "workflows", "run": 1, "stage": "access", "clients": 8, "cycles": 20, "checks": 1280}
+{"suite": "workflows", "run": 1, "stage": "clean_restore", "restored": 1000, "verified_excluding_ids": 1000, "skipped": 1000, "changed_ids": 0}
+{"suite": "workflows", "run": 1, "stage": "strict_acceptance", "lifecycle": true, "workflows": true, "concurrent": true, "settings": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "explicit", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": false}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "titles", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "shipping.js", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "shipping.js", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "main.rs", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "main.rs", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "运费校验.py", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "运费校验.py", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "CheckoutView.swift", "length": "short", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "case", "anchor": "generic", "filename": "CheckoutView.swift", "length": "long", "source": true, "hit": true, "unrelated": false, "family": false, "clean": true, "linked": true, "warning": true}
+{"suite": "workflows", "run": 2, "stage": "quality", "by_metadata": {"explicit": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}, "titles": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}, "generic": {"n": 8, "source": 8, "hit": 8, "unrelated": 0, "family": 0, "clean": 8}}}
+{"suite": "workflows", "run": 2, "stage": "import", "rows": 100, "added": 100, "seconds": 0.085, "rows_per_s": 1182, "db_bytes": 237568}
+{"suite": "workflows", "run": 2, "stage": "same_import", "turn": 0, "success": 1, "added": 200, "skipped": 0, "total": 300, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 2, "stage": "same_import", "turn": 1, "success": 1, "added": 200, "skipped": 0, "total": 500, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 2, "stage": "same_import", "turn": 2, "success": 1, "added": 200, "skipped": 0, "total": 700, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 2, "stage": "same_import", "turn": 3, "success": 1, "added": 200, "skipped": 0, "total": 900, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 2, "stage": "same_import", "turn": 4, "success": 1, "added": 200, "skipped": 0, "total": 1100, "busy": 7, "skipped_on_retry": 200}
+{"suite": "workflows", "run": 2, "stage": "after_import", "exact": true}
+{"suite": "workflows", "run": 2, "stage": "serial", "kind": "allow", "missing": 0}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "allow", "turn": 0, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "allow", "turn": 1, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "allow", "turn": 2, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "allow", "turn": 3, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "allow", "turn": 4, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "serial", "kind": "deny", "missing": 0}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "deny", "turn": 0, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "deny", "turn": 1, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "deny", "turn": 2, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "deny", "turn": 3, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "settings", "kind": "deny", "turn": 4, "success": 8, "lost": 0, "kept_original": true, "errors": {}}
+{"suite": "workflows", "run": 2, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.31, "rows_per_s": 3226, "db_bytes": 1212416}
+{"suite": "workflows", "run": 2, "stage": "archive", "rows": 1000, "encrypted": true, "verified": true, "permissions": "0600"}
+{"suite": "workflows", "run": 2, "stage": "access", "clients": 8, "cycles": 20, "checks": 1280}
+{"suite": "workflows", "run": 2, "stage": "clean_restore", "restored": 1000, "verified_excluding_ids": 1000, "skipped": 1000, "changed_ids": 0}
+{"suite": "workflows", "run": 2, "stage": "strict_acceptance", "lifecycle": true, "workflows": true, "concurrent": true, "settings": true}
+{"suite": "scale", "run": 1, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.296, "rows_per_s": 3380, "db_bytes": 1212416}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 1000, "route": "topic", "n": 50, "p50_ms": 2.151, "p95_ms": 2.523, "p99_ms": 2.572, "max_ms": 2.572}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 1000, "route": "source_topic", "n": 50, "p50_ms": 2.04, "p95_ms": 2.755, "p99_ms": 3.261, "max_ms": 3.261}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 1000, "route": "latest", "n": 50, "p50_ms": 1.867, "p95_ms": 2.158, "p99_ms": 3.462, "max_ms": 3.462}
+{"suite": "scale", "run": 1, "stage": "import", "rows": 10000, "added": 9000, "seconds": 2.496, "rows_per_s": 3606, "db_bytes": 10301440}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 10000, "route": "topic", "n": 50, "p50_ms": 2.157, "p95_ms": 4.134, "p99_ms": 8.33, "max_ms": 8.33}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 10000, "route": "source_topic", "n": 50, "p50_ms": 2.321, "p95_ms": 5.524, "p99_ms": 24.671, "max_ms": 24.671}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 10000, "route": "latest", "n": 50, "p50_ms": 1.946, "p95_ms": 3.562, "p99_ms": 18.425, "max_ms": 18.425}
+{"suite": "scale", "run": 1, "stage": "import", "rows": 50000, "added": 40000, "seconds": 13.896, "rows_per_s": 2879, "db_bytes": 52064256}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 50000, "route": "topic", "n": 50, "p50_ms": 1.529, "p95_ms": 1.802, "p99_ms": 1.869, "max_ms": 1.869}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 50000, "route": "source_topic", "n": 50, "p50_ms": 1.429, "p95_ms": 1.779, "p99_ms": 1.949, "max_ms": 1.949}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 50000, "route": "latest", "n": 50, "p50_ms": 1.269, "p95_ms": 1.378, "p99_ms": 1.621, "max_ms": 1.621}
+{"suite": "scale", "run": 1, "stage": "import", "rows": 80000, "added": 30000, "seconds": 9.688, "rows_per_s": 3097, "db_bytes": 82280448}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 80000, "route": "topic", "n": 50, "p50_ms": 1.638, "p95_ms": 2.175, "p99_ms": 2.545, "max_ms": 2.545}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 80000, "route": "source_topic", "n": 50, "p50_ms": 1.507, "p95_ms": 2.521, "p99_ms": 3.034, "max_ms": 3.034}
+{"suite": "scale", "run": 1, "stage": "resume_route", "rows": 80000, "route": "latest", "n": 50, "p50_ms": 1.324, "p95_ms": 1.706, "p99_ms": 2.218, "max_ms": 2.218}
+{"suite": "scale", "run": 1, "stage": "mixed", "rows": 80000, "clients": 8, "write": false, "seconds": 0.749, "qps": 2135.76, "end_rss_kib": [16864, 16896, 16880, 16880, 16928, 16832, 16912, 16880], "phase_child_cpu_s": 3.02, "n": 1600, "p50_ms": 2.856, "p95_ms": 6.608, "p99_ms": 16.762, "max_ms": 73.221}
+{"suite": "scale", "run": 1, "stage": "mixed", "rows": 80000, "clients": 16, "write": false, "seconds": 1.337, "qps": 2394.23, "end_rss_kib": [16864, 16864, 16880, 16848, 16896, 16864, 16800, 16944, 16880, 16880, 16896, 16864, 16832, 16928, 16896, 16944], "phase_child_cpu_s": 6.012, "n": 3200, "p50_ms": 5.897, "p95_ms": 11.036, "p99_ms": 14.707, "max_ms": 49.589}
+{"suite": "scale", "run": 1, "stage": "mixed", "rows": 80000, "clients": 32, "write": false, "seconds": 2.295, "qps": 2789.12, "end_rss_kib": [15648, 15680, 15680, 15696, 15648, 15600, 15632, 15648, 15584, 15584, 15600, 15600, 15584, 15552, 15680, 15632, 15584, 15680, 15632, 15616, 15568, 15680, 15664, 15664, 15712, 15680, 15632, 15600, 15664, 15696, 15600, 15648], "phase_child_cpu_s": 11.898, "n": 6400, "p50_ms": 9.986, "p95_ms": 20.314, "p99_ms": 41.277, "max_ms": 98.178}
+{"suite": "scale", "run": 1, "stage": "done", "rows": 80000}
+{"suite": "stress", "run": 1, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.206, "rows_per_s": 4851, "db_bytes": 1212416}
+{"suite": "stress", "run": 1, "stage": "indexed", "rows": 1000, "n": 100, "p50_ms": 1.264, "p95_ms": 2.178, "p99_ms": 2.437, "max_ms": 3.353}
+{"suite": "stress", "run": 1, "stage": "miss", "rows": 1000, "n": 100, "p50_ms": 1.093, "p95_ms": 1.497, "p99_ms": 1.666, "max_ms": 1.797}
+{"suite": "stress", "run": 1, "stage": "detail", "rows": 1000, "n": 100, "p50_ms": 1.043, "p95_ms": 1.151, "p99_ms": 1.198, "max_ms": 1.226}
+{"suite": "stress", "run": 1, "stage": "resume", "rows": 1000, "n": 100, "p50_ms": 1.411, "p95_ms": 1.696, "p99_ms": 2.059, "max_ms": 2.086}
+{"suite": "stress", "run": 1, "stage": "common", "rows": 1000, "n": 100, "p50_ms": 1.63, "p95_ms": 1.723, "p99_ms": 1.771, "max_ms": 1.84}
+{"suite": "stress", "run": 1, "stage": "common_short", "rows": 1000, "n": 100, "p50_ms": 1.328, "p95_ms": 1.422, "p99_ms": 1.441, "max_ms": 1.517}
+{"suite": "stress", "run": 1, "stage": "short_miss", "rows": 1000, "n": 100, "p50_ms": 1.289, "p95_ms": 1.603, "p99_ms": 1.708, "max_ms": 2.064}
+{"suite": "stress", "run": 1, "stage": "rare3", "rows": 1000, "n": 100, "p50_ms": 1.291, "p95_ms": 1.66, "p99_ms": 1.817, "max_ms": 1.986}
+{"suite": "stress", "run": 1, "stage": "rare_limit1", "rows": 1000, "n": 100, "p50_ms": 1.394, "p95_ms": 2.045, "p99_ms": 2.216, "max_ms": 2.344}
+{"suite": "stress", "run": 1, "stage": "rare", "rows": 1000, "n": 100, "p50_ms": 2.287, "p95_ms": 2.777, "p99_ms": 2.978, "max_ms": 3.138}
+{"suite": "stress", "run": 1, "stage": "import", "rows": 10000, "added": 9000, "seconds": 2.132, "rows_per_s": 4222, "db_bytes": 10301440}
+{"suite": "stress", "run": 1, "stage": "indexed", "rows": 10000, "n": 100, "p50_ms": 1.192, "p95_ms": 1.495, "p99_ms": 1.946, "max_ms": 2.183}
+{"suite": "stress", "run": 1, "stage": "miss", "rows": 10000, "n": 100, "p50_ms": 1.0, "p95_ms": 1.229, "p99_ms": 1.38, "max_ms": 1.518}
+{"suite": "stress", "run": 1, "stage": "detail", "rows": 10000, "n": 100, "p50_ms": 1.057, "p95_ms": 1.146, "p99_ms": 1.452, "max_ms": 1.502}
+{"suite": "stress", "run": 1, "stage": "resume", "rows": 10000, "n": 100, "p50_ms": 1.44, "p95_ms": 1.55, "p99_ms": 1.732, "max_ms": 2.044}
+{"suite": "stress", "run": 1, "stage": "common", "rows": 10000, "n": 100, "p50_ms": 1.586, "p95_ms": 1.699, "p99_ms": 1.793, "max_ms": 1.849}
+{"suite": "stress", "run": 1, "stage": "common_short", "rows": 10000, "n": 100, "p50_ms": 1.339, "p95_ms": 1.489, "p99_ms": 1.78, "max_ms": 1.901}
+{"suite": "stress", "run": 1, "stage": "short_miss", "rows": 10000, "n": 100, "p50_ms": 1.275, "p95_ms": 1.347, "p99_ms": 1.698, "max_ms": 1.932}
+{"suite": "stress", "run": 1, "stage": "rare3", "rows": 10000, "n": 100, "p50_ms": 1.147, "p95_ms": 1.567, "p99_ms": 1.785, "max_ms": 1.826}
+{"suite": "stress", "run": 1, "stage": "rare_limit1", "rows": 10000, "n": 100, "p50_ms": 1.205, "p95_ms": 1.429, "p99_ms": 1.519, "max_ms": 1.602}
+{"suite": "stress", "run": 1, "stage": "rare", "rows": 10000, "n": 100, "p50_ms": 1.859, "p95_ms": 2.189, "p99_ms": 2.464, "max_ms": 2.769}
+{"suite": "stress", "run": 1, "stage": "import", "rows": 50000, "added": 40000, "seconds": 10.539, "rows_per_s": 3795, "db_bytes": 52064256}
+{"suite": "stress", "run": 1, "stage": "indexed", "rows": 50000, "n": 100, "p50_ms": 1.377, "p95_ms": 1.831, "p99_ms": 2.182, "max_ms": 2.321}
+{"suite": "stress", "run": 1, "stage": "miss", "rows": 50000, "n": 100, "p50_ms": 1.236, "p95_ms": 1.844, "p99_ms": 2.194, "max_ms": 3.099}
+{"suite": "stress", "run": 1, "stage": "detail", "rows": 50000, "n": 100, "p50_ms": 1.49, "p95_ms": 3.287, "p99_ms": 3.871, "max_ms": 4.297}
+{"suite": "stress", "run": 1, "stage": "resume", "rows": 50000, "n": 100, "p50_ms": 1.816, "p95_ms": 2.093, "p99_ms": 2.17, "max_ms": 2.185}
+{"suite": "stress", "run": 1, "stage": "common", "rows": 50000, "n": 100, "p50_ms": 1.875, "p95_ms": 2.625, "p99_ms": 2.673, "max_ms": 2.677}
+{"suite": "stress", "run": 1, "stage": "common_short", "rows": 50000, "n": 100, "p50_ms": 1.621, "p95_ms": 1.952, "p99_ms": 2.185, "max_ms": 2.309}
+{"suite": "stress", "run": 1, "stage": "short_miss", "rows": 50000, "n": 100, "p50_ms": 1.364, "p95_ms": 1.621, "p99_ms": 1.734, "max_ms": 1.767}
+{"suite": "stress", "run": 1, "stage": "rare3", "rows": 50000, "n": 100, "p50_ms": 1.135, "p95_ms": 1.35, "p99_ms": 1.463, "max_ms": 1.538}
+{"suite": "stress", "run": 1, "stage": "rare_limit1", "rows": 50000, "n": 100, "p50_ms": 1.189, "p95_ms": 1.34, "p99_ms": 1.513, "max_ms": 1.552}
+{"suite": "stress", "run": 1, "stage": "rare", "rows": 50000, "n": 100, "p50_ms": 1.868, "p95_ms": 2.216, "p99_ms": 2.418, "max_ms": 2.485}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 1, "write": false, "seconds": 0.262, "qps": 762.5, "end_rss_kib": [15120], "phase_child_cpu_s": 0.245, "n": 200, "p50_ms": 1.231, "p95_ms": 1.687, "p99_ms": 2.201, "max_ms": 2.284}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 4, "write": false, "seconds": 0.387, "qps": 2067.68, "end_rss_kib": [16528, 16592, 16528, 16560], "phase_child_cpu_s": 1.233, "n": 800, "p50_ms": 1.8, "p95_ms": 2.701, "p99_ms": 3.346, "max_ms": 3.907}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 8, "write": false, "seconds": 0.552, "qps": 2900.22, "end_rss_kib": [16784, 16672, 16784, 16736, 16768, 16768, 16688, 16800], "phase_child_cpu_s": 2.85, "n": 1600, "p50_ms": 2.569, "p95_ms": 3.909, "p99_ms": 4.959, "max_ms": 6.638}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 16, "write": false, "seconds": 0.999, "qps": 3203.68, "end_rss_kib": [16752, 16752, 16752, 16704, 16688, 16704, 16704, 16736, 16768, 16800, 16720, 16816, 16784, 16768, 16800, 16752], "phase_child_cpu_s": 5.819, "n": 3200, "p50_ms": 4.55, "p95_ms": 6.896, "p99_ms": 8.711, "max_ms": 53.298}
+{"suite": "stress", "run": 1, "stage": "privacy", "clients": 8, "checks": 64}
+{"suite": "stress", "run": 1, "stage": "parallel_import", "added": 5000, "seconds": 1.47, "overlap_s": 0.565}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 8, "write": true, "seconds": 0.57, "qps": 2805.08, "end_rss_kib": [17104, 17088, 17216, 17280, 17232, 17104, 17248, 17056], "phase_child_cpu_s": 4.176, "n": 1600, "p50_ms": 2.674, "p95_ms": 3.952, "p99_ms": 5.167, "max_ms": 6.624}
+{"suite": "stress", "run": 1, "stage": "reopen", "rows": 55000, "ms": 25.27}
+{"suite": "stress", "run": 1, "stage": "verified_export", "rows": 60000, "duplicates_skipped": 5000}
+{"suite": "stress", "run": 1, "stage": "import", "rows": 50000, "added": 50000, "seconds": 12.524, "rows_per_s": 3992, "db_bytes": 50896896}
+{"suite": "stress", "run": 1, "stage": "privacy", "clients": 8, "checks": 64}
+{"suite": "stress", "run": 1, "stage": "parallel_import", "added": 5000, "seconds": 2.713, "overlap_s": 2.71}
+{"suite": "stress", "run": 1, "stage": "mixed", "rows": 50000, "clients": 8, "write": true, "seconds": 3.593, "qps": 2226.83, "end_rss_kib": [18208, 18368, 17792, 17888, 17856, 18256, 18112, 18080], "phase_child_cpu_s": 17.123, "n": 8000, "p50_ms": 3.131, "p95_ms": 5.666, "p99_ms": 11.2, "max_ms": 54.172}
+{"suite": "stress", "run": 1, "stage": "done", "rows": 60000}

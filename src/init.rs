@@ -1,242 +1,316 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod clients;
+mod formats;
+
+use clients::CLIENTS;
+pub use clients::{normalize_client_id, SUPPORTED_CLIENT_IDS};
+use formats::ConfigFormat;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentInitOutcome {
+pub struct AgentClientStatus {
+    pub id: String,
     pub agent_name: String,
     pub config_path: PathBuf,
     pub detected: bool,
-    pub action: String, // "configured", "would_configure", "skipped_not_installed"
+    pub mcp_enabled: bool,
 }
 
-#[derive(Debug, Clone)]
-enum ConfigFormat {
-    JsonMcpServers,
-    CodexToml,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentInitOutcome {
+    pub id: String,
+    pub agent_name: String,
+    pub config_path: PathBuf,
+    pub detected: bool,
+    /// One of: "configured", "would_configure", "revoked", "would_revoke",
+    /// "already_disabled", "unchanged_enabled", "skipped_not_selected", "skipped_not_installed"
+    pub action: String,
 }
 
-struct AgentTarget {
-    name: &'static str,
-    detected: bool,
-    config_path: PathBuf,
-    format: ConfigFormat,
+/// Parse a list of client specifiers (supporting comma-separated values) into canonical IDs.
+pub fn parse_client_ids(raw_inputs: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in raw_inputs {
+        for part in item.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some(canon) = normalize_client_id(trimmed) else {
+                return Err(anyhow!(
+                    "Unknown AI client '{}'. Supported clients: {}",
+                    trimmed,
+                    SUPPORTED_CLIENT_IDS.join(", ")
+                ));
+            };
+            if seen.insert(canon) {
+                out.push(canon.to_string());
+            }
+        }
+    }
+    Ok(out)
 }
 
-/// Discover installed AI coding/desktop agents under `home_dir` and inject `capy mcp` configuration.
-pub fn auto_configure_mcp_clients(
+fn read_config(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("Failed to read {}", path.display())),
+    }
+}
+
+fn enabled(path: &Path, format: ConfigFormat) -> bool {
+    read_config(path)
+        .ok()
+        .flatten()
+        .and_then(|raw| format.entry(&raw).ok().flatten())
+        == Some(true)
+}
+
+/// Inspect installed AI clients under `home_dir` without modifying any files.
+pub fn discover_mcp_clients(home_dir: &Path) -> Vec<AgentClientStatus> {
+    CLIENTS
+        .iter()
+        .map(|client| {
+            let (config_path, detected) = client.locate(home_dir);
+            AgentClientStatus {
+                id: client.id.into(),
+                agent_name: client.name.into(),
+                mcp_enabled: enabled(&config_path, client.format),
+                config_path,
+                detected,
+            }
+        })
+        .collect()
+}
+
+struct Launch {
+    command: String,
+    args: Vec<String>,
+}
+
+impl Launch {
+    fn new(bin: &Path, config: Option<&Path>, data: Option<&Path>) -> Result<Self> {
+        let mut args = Vec::new();
+        for (flag, path) in [("--config", config), ("--data-dir", data)] {
+            if let Some(path) = path {
+                args.push(flag.into());
+                args.push(std::path::absolute(path)?.to_string_lossy().into_owned());
+            }
+        }
+        args.push("mcp".into());
+        Ok(Self {
+            command: bin.to_string_lossy().into_owned(),
+            args,
+        })
+    }
+}
+
+/// Generic stdio configuration for clients with an import or manual setup UI.
+pub fn mcp_snippet(bin: &Path, config: Option<&Path>, data: Option<&Path>) -> Result<Value> {
+    let launch = Launch::new(bin, config, data)?;
+    Ok(json!({"mcpServers":{"capy":{"command":launch.command,"args":launch.args}}}))
+}
+
+/// Manually grant (`grant_ids`) or revoke (`revoke_ids`) Capy MCP Server access
+/// for explicitly selected AI clients. Never modifies unselected clients.
+pub fn configure_mcp_clients(
     home_dir: &Path,
     capy_bin: &Path,
     custom_config: Option<&Path>,
     custom_data_dir: Option<&Path>,
+    grant_ids: &[String],
+    revoke_ids: &[String],
     dry_run: bool,
 ) -> Result<Vec<AgentInitOutcome>> {
-    let mut mcp_args = Vec::new();
-    if let Some(cfg) = custom_config {
-        mcp_args.push("--config".to_string());
-        mcp_args.push(cfg.to_string_lossy().into_owned());
+    let grant_set: BTreeSet<String> = parse_client_ids(grant_ids)?.into_iter().collect();
+    let revoke_set: BTreeSet<String> = parse_client_ids(revoke_ids)?.into_iter().collect();
+
+    if let Some(id) = grant_set.intersection(&revoke_set).next() {
+        return Err(anyhow!(
+            "Client '{}' cannot be both granted (--client) and revoked (--revoke) at the same time",
+            id
+        ));
     }
-    if let Some(data) = custom_data_dir {
-        mcp_args.push("--data-dir".to_string());
-        mcp_args.push(data.to_string_lossy().into_owned());
-    }
-    mcp_args.push("mcp".to_string());
 
-    let claude_code_cfg = home_dir.join(".claude.json");
-    let claude_code_detected = claude_code_cfg.exists() || home_dir.join(".claude").exists();
+    let launch = Launch::new(capy_bin, custom_config, custom_data_dir)?;
+    let mut outcomes = Vec::with_capacity(CLIENTS.len());
+    let mut edits = Vec::new();
 
-    let claude_desktop_dir = home_dir
-        .join("Library")
-        .join("Application Support")
-        .join("Claude");
-    let claude_desktop_detected =
-        claude_desktop_dir.exists() || Path::new("/Applications/Claude.app").exists();
-    let claude_desktop_cfg = claude_desktop_dir.join("claude_desktop_config.json");
-
-    let cursor_dir = home_dir.join(".cursor");
-    let cursor_detected = cursor_dir.exists() || Path::new("/Applications/Cursor.app").exists();
-    let cursor_cfg = cursor_dir.join("mcp.json");
-
-    let codex_dir = home_dir.join(".codex");
-    let codex_detected = codex_dir.exists();
-    let codex_cfg = codex_dir.join("config.toml");
-
-    let antigravity_dir = home_dir.join(".gemini").join("antigravity");
-    let antigravity_detected = antigravity_dir.exists();
-    let antigravity_cfg = antigravity_dir.join("mcp_config.json");
-
-    let targets = vec![
-        AgentTarget {
-            name: "Claude Code",
-            detected: claude_code_detected,
-            config_path: claude_code_cfg,
-            format: ConfigFormat::JsonMcpServers,
-        },
-        AgentTarget {
-            name: "Claude Desktop",
-            detected: claude_desktop_detected,
-            config_path: claude_desktop_cfg,
-            format: ConfigFormat::JsonMcpServers,
-        },
-        AgentTarget {
-            name: "Codex",
-            detected: codex_detected,
-            config_path: codex_cfg,
-            format: ConfigFormat::CodexToml,
-        },
-        AgentTarget {
-            name: "Antigravity",
-            detected: antigravity_detected,
-            config_path: antigravity_cfg,
-            format: ConfigFormat::JsonMcpServers,
-        },
-        AgentTarget {
-            name: "Cursor",
-            detected: cursor_detected,
-            config_path: cursor_cfg,
-            format: ConfigFormat::JsonMcpServers,
-        },
-    ];
-
-    let cmd_str = capy_bin.to_string_lossy().into_owned();
-    let mut outcomes = Vec::with_capacity(targets.len());
-
-    for t in targets {
-        if !t.detected {
-            outcomes.push(AgentInitOutcome {
-                agent_name: t.name.to_string(),
-                config_path: t.config_path,
-                detected: false,
-                action: "skipped_not_installed".to_string(),
-            });
-            continue;
-        }
-
-        if dry_run {
-            outcomes.push(AgentInitOutcome {
-                agent_name: t.name.to_string(),
-                config_path: t.config_path,
-                detected: true,
-                action: "would_configure".to_string(),
-            });
-            continue;
-        }
-
-        match t.format {
-            ConfigFormat::JsonMcpServers => {
-                upsert_json_mcp_server(&t.config_path, &cmd_str, &mcp_args)?;
+    // Validate all selected documents before changing any client.
+    for client in CLIENTS {
+        let (path, detected) = client.locate(home_dir);
+        let grant = grant_set.contains(client.id);
+        let action = if grant || revoke_set.contains(client.id) {
+            reject_symlink_target(&path)?;
+            let original = read_config(&path)?;
+            let raw = original.as_deref().unwrap_or_default();
+            let format = client.format;
+            if !grant
+                && format
+                    .entry(raw)
+                    .with_context(|| format!("Cannot inspect {}", path.display()))?
+                    .is_none()
+            {
+                "already_disabled"
+            } else {
+                let updated = format
+                    .edit(raw, grant.then_some(&launch))
+                    .with_context(|| {
+                        format!("Cannot update {} at {}", client.name, path.display())
+                    })?;
+                anyhow::ensure!(
+                    format.entry(&updated)? == grant.then_some(true),
+                    "Could not verify updated configuration for {}",
+                    client.name
+                );
+                if !dry_run && raw != updated {
+                    edits.push((path.clone(), original, updated));
+                }
+                match (grant, dry_run) {
+                    (true, true) => "would_configure",
+                    (false, true) => "would_revoke",
+                    (true, false) => "configured",
+                    (false, false) => "revoked",
+                }
             }
-            ConfigFormat::CodexToml => {
-                upsert_codex_toml_mcp_server(&t.config_path, &cmd_str, &mcp_args)?;
-            }
-        }
-
+        } else if enabled(&path, client.format) {
+            "unchanged_enabled"
+        } else if detected {
+            "skipped_not_selected"
+        } else {
+            "skipped_not_installed"
+        };
         outcomes.push(AgentInitOutcome {
-            agent_name: t.name.to_string(),
-            config_path: t.config_path,
-            detected: true,
-            action: "configured".to_string(),
+            id: client.id.into(),
+            agent_name: client.name.into(),
+            config_path: path,
+            detected,
+            action: action.into(),
         });
     }
 
+    for (path, original, updated) in edits {
+        anyhow::ensure!(
+            read_config(&path)? == original,
+            "Config changed during update: {}",
+            path.display()
+        );
+        if let Some(raw) = original {
+            write_private_backup(&path, &raw)?;
+        } else if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        write_config_atomic(&path, &updated)?;
+    }
     Ok(outcomes)
 }
 
-fn upsert_json_mcp_server(config_path: &Path, command: &str, args: &[String]) -> Result<()> {
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)?;
+fn reject_symlink_target(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(anyhow!(
+            "Refusing to modify symlinked client config {}",
+            path.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| format!("Failed to inspect {}", path.display())),
     }
+}
 
-    let mut root: Value = if config_path.exists() {
-        let raw = fs::read_to_string(config_path)
-            .with_context(|| format!("Failed to read {}", config_path.display()))?;
-        let bak_path = config_path.with_extension("capy.bak");
-        let _ = fs::write(&bak_path, &raw);
-        if raw.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&raw)
-                .with_context(|| format!("Invalid JSON in {}", config_path.display()))?
-        }
-    } else {
-        json!({})
+fn write_private_backup(config_path: &Path, raw: &str) -> Result<()> {
+    use std::io::Write;
+    let bak_path = config_path.with_extension("capy.bak");
+    reject_symlink_target(&bak_path)?;
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&bak_path)
+            .with_context(|| format!("Failed to write backup {}", bak_path.display()))?
     };
-
-    let root_obj = root
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("Expected JSON object root in {}", config_path.display()))?;
-
-    let mcp_entry = root_obj
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}));
-
-    let servers_obj = mcp_entry.as_object_mut().ok_or_else(|| {
-        anyhow::anyhow!("Expected `mcpServers` to be an object in {}", config_path.display())
-    })?;
-
-    servers_obj.insert(
-        "capy".to_string(),
-        json!({
-            "command": command,
-            "args": args
-        }),
-    );
-
-    let pretty = serde_json::to_string_pretty(&root)?;
-    fs::write(config_path, format!("{}\n", pretty))
-        .with_context(|| format!("Failed to write {}", config_path.display()))?;
+    #[cfg(not(unix))]
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&bak_path)
+        .with_context(|| format!("Failed to write backup {}", bak_path.display()))?;
+    crate::config::set_private_file_perms(&bak_path);
+    file.write_all(raw.as_bytes())?;
+    file.sync_all()?;
     Ok(())
 }
 
-fn upsert_codex_toml_mcp_server(config_path: &Path, command: &str, args: &[String]) -> Result<()> {
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let mut doc: toml::Value = if config_path.exists() {
-        let raw = fs::read_to_string(config_path)
-            .with_context(|| format!("Failed to read {}", config_path.display()))?;
-        let bak_path = config_path.with_extension("capy.bak");
-        let _ = fs::write(&bak_path, &raw);
-        if raw.trim().is_empty() {
-            toml::Value::Table(toml::map::Map::new())
-        } else {
-            toml::from_str(&raw)
-                .with_context(|| format!("Invalid TOML in {}", config_path.display()))?
-        }
-    } else {
-        toml::Value::Table(toml::map::Map::new())
+fn write_config_atomic(config_path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+    reject_symlink_target(config_path)?;
+    #[cfg(unix)]
+    let target_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(config_path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0o600)
     };
-
-    let root_tbl = doc
-        .as_table_mut()
-        .ok_or_else(|| anyhow::anyhow!("Expected TOML table root in {}", config_path.display()))?;
-
-    let mcp_servers = root_tbl
-        .entry("mcp_servers")
-        .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
-        .as_table_mut()
-        .ok_or_else(|| anyhow::anyhow!("Expected `[mcp_servers]` table in {}", config_path.display()))?;
-
-    let mut capy_tbl = toml::map::Map::new();
-    capy_tbl.insert(
-        "command".to_string(),
-        toml::Value::String(command.to_string()),
-    );
-    capy_tbl.insert(
-        "args".to_string(),
-        toml::Value::Array(
-            args.iter()
-                .map(|a| toml::Value::String(a.clone()))
-                .collect(),
-        ),
-    );
-    mcp_servers.insert("capy".to_string(), toml::Value::Table(capy_tbl));
-
-    let serialized = toml::to_string_pretty(&doc)?;
-    fs::write(config_path, serialized)
-        .with_context(|| format!("Failed to write {}", config_path.display()))?;
+    let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = config_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(
+        ".{}.capy.{}.{}.tmp",
+        file_name,
+        std::process::id(),
+        nanos
+    ));
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(target_mode)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp_path)
+            .with_context(|| format!("Failed to create temporary file {}", tmp_path.display()))?
+    };
+    #[cfg(not(unix))]
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .with_context(|| format!("Failed to create temporary file {}", tmp_path.display()))?;
+    if let Err(err) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("Failed to write {}", config_path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(target_mode));
+    }
+    drop(file);
+    if let Err(err) = fs::rename(&tmp_path, config_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("Failed to write {}", config_path.display()));
+    }
     Ok(())
 }

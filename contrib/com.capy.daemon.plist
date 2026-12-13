@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<!--
+  Optional macOS LaunchAgent for `capyd`.
+  If you installed via `scripts/install.sh`, replace `/opt/homebrew/bin/capyd`
+  with your actual path (e.g. `/Users/<you>/.local/bin/capyd`) and update
+  StandardOutPath / StandardErrorPath to `/Users/<you>/.local/share/capy/capyd.log`.
+-->
 <dict>
     <key>Label</key>
     <string>com.capy.daemon</string>
@@ -18,5 +24,9 @@
     <true/>
     <key>Nice</key>
     <integer>5</integer>
+    <key>StandardOutPath</key>
+    <string>/tmp/capyd.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/capyd.launchd.log</string>
 </dict>
 </plist>

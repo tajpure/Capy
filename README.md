@@ -1,131 +1,60 @@
 <p align="center">
-  <img src="./assets/logo.png" width="128" height="128" alt="Capy Logo" />
+  <img src="./assets/logo.png" width="96" alt="Capy" />
 </p>
 
-<h1 align="center">Capy — The Dashcam for Your Mac</h1>
+<h1 align="center">Capy</h1>
 
+<p align="center"><strong>Sync the context you see to your AI.</strong></p>
 <p align="center">
-  <strong>Loop-recorded locally, 7-day auto-wipe, ready for any AI.</strong><br/>
-  Pure local loop recording, automatic 7-day visual expiry, and permanent high-density text memory — ready to feed into Claude, Codex, Antigravity, or Cursor via MCP.
+  <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="./assets/Capy-Demo.mp4">Watch the demo (中文)</a> ·
+  <a href="./docs/product-guide.md">Product guide</a>
 </p>
 
-<p align="center">
-  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
-</p>
+Capy connects the chats, web pages and terminal output you’ve seen across your Mac, syncing your real working context to any AI agent on demand.
 
----
+- **Continue across apps.** Open [Agent access](./docs/product-guide.md#supported-mcp-clients) to connect Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Copilot, OpenCode, Hermes Agent, OpenClaw and more. Run `capy agents --snippet` for other local MCP clients.
+- **Check the source.** Search original text by time, app or keyword, and replay saved snapshots in Shuttle.
+- **Native and lightweight.** Built with Rust and Apple Vision OCR with no cloud backend. Change detection, working hours and Full / Balanced / Lite modes keep background overhead low.
+- **Encrypted and under your control.** The history database uses SQLCipher with keys stored in macOS Keychain, and saved screenshots are encrypted locally. New installs use Full mode with 7-day screenshot retention, and MCP image sharing is off by default. Limit capture to selected apps or pause agent access at any time.
 
-## Why Capy?
+## Get started
 
-Your AI assistants (Claude, Cursor, Antigravity, etc.) know your codebase, but have zero visibility into everything else you do on your Mac — requirements discussed in Slack/WeChat, docs and error logs read in the browser, or terminal sessions across tabs.
+Requires an Apple Silicon Mac running macOS 14 or later.
 
-- **Cross-App Context Blindspot**: You constantly screenshot, copy-paste, and re-explain background to AI; after an interruption or context switch, even you lose track of where you left off.
-- **Privacy Anxiety with Screen Recorders**: Always-on screen capture is deeply sensitive. Cloud uploads, closed-source binaries, and permanent screenshot archives make most people reluctant to keep them running.
-- **Noise, Resource & Token Bloat**: Raw OCR is packed with static UI chrome and scroll duplicates that blow up LLM context windows, while running background LLMs to clean it burns API credits and battery.
-- **Walled-Garden Workflows**: Existing memory tools lock your history inside yet another standalone app instead of feeding the AI tools you already use every day.
+### 1. Install
 
-Capy turns your screen history from heavy, high-risk recordings into **lightweight, 100% local, privacy-first working memory that any AI can query on demand via MCP**.
-
----
-
-## Core Highlights (Phase 1 MVP)
-
-- **Zero-Cloud & Zero-Network Guarantee**: Core Rust binaries (`capy` & `capyd`) contain **zero HTTP/networking dependencies**. All screen OCR and memory indexing run 100% offline on your Mac.
-- **0 Background LLM / 0 Extra API Cost**: Uses Apple Silicon hardware-accelerated `ScreenCaptureKit` + `Vision` OCR and a deterministic **L1–L4 cleaning pipeline** (~20x noise compression, < 40 MB resident RAM).
-- **Dashcam Loop Storage**:
-  - **Within 7 Days**: Retains lightweight compressed visual frame snapshots (`.heic`) + `zstd`-compressed OCR bounding boxes in `frames`.
-  - **After 7 Days**: Automatically unlinks expired visual/audio files while keeping purified text, timestamps, URLs, and context anchors permanently in SQLite + FTS5 (`< 100 MB/year`).
-- **Paranoid Privacy Circuit Breakers**:
-  - Auto-suspends before capturing a single pixel when **1Password, Bitwarden, Apple Passwords, Keychain Access**, browser **Incognito / Private** windows, or **banking/payment URLs** are active, or when the screen is locked.
-- **Two-Stage Flow-Controlled MCP Server**:
-  - Prevents context window bloat via `search_memory` (< 2k tokens), `get_timeline_overview`, `read_session_detail`, and `resume_context` (multi-threaded **Context Resume** across apps).
-
----
-
-## Installation (macOS Apple Silicon)
-
-### Quick Install (Recommended)
-
-```bash
+```sh
+brew install tajpure/tap/capy
+# or via npm:
+npm install -g capy-cli
+# or via install script:
 curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
 ```
 
-### Homebrew
+Offline setup bundles and building from source are also available in [Install and upgrade](./docs/product-guide.md#install-and-upgrade).
 
-```bash
-brew tap tajpure/tap
-brew install capy
+### 2. First-time setup
+
+```sh
+capy setup
 ```
 
-### npm
+The wizard walks through three steps:
+1. **Review mode and retention.** New installs use Full mode (7-day local screenshot retention). To keep text without screenshots, run `capy mode balanced` before setup, or use `capy mode` to switch between Full, Balanced and Lite. Run `capy setup --preview` to inspect settings without making changes.
+2. **Grant permissions and start capture.** Allow Screen Recording and Accessibility when prompted by macOS.
+3. **Authorize AI assistants.** Toggle clients with Space, press Enter to save, then restart the selected clients and open a new conversation. Connected clients may send retrieved content to their model providers.
 
-```bash
-npm install -g capy-cli
+### 3. Quick usage
+
+- **Ask your AI assistant:** In any authorized client, ask it to use Capy to pull in context from recent chats, web pages or terminal output instead of copying and pasting.
+- **Use from the terminal:**
+
+```sh
+capy                                          # Open interactive Home (search, agents, privacy)
+capy resume wechat                            # Resume recent context by app or keyword
+capy search "keyword"                         # Search saved history
+capy privacy pause                            # Pause agent queries (capy stop to stop capture)
 ```
 
-### Build from Source
-
-```bash
-cargo build --release
-```
-
-## Quick Start
-
-```bash
-# 1. Auto-discover Claude Code, Claude Desktop, Codex, Antigravity & Cursor and wire up MCP
-capy init
-
-# 2. Start background dashcam daemon (`capyd`)
-capy start --request-permissions
-
-# 3. Inspect resident RAM, permissions, and today's cleaned token stats
-capy status
-```
-
-## CLI Reference
-
-```bash
-# Daemon lifecycle
-capy start                      # Start background capyd daemon
-capy stop                       # Flush buffered session & stop capyd cleanly
-capy status [--json]            # Show daemon PID, RSS memory, permissions & cache stats
-
-# Memory retrieval & Context Resume
-capy search "pricing" --last 7d --app Slack [--json]
-capy timeline [--date 2026-12-11] [--json]
-capy read <session_id> [--json]
-capy resume "gateway refactor" --window 10m [--json]
-
-# Configure visual retention days & monitoring schedule (hot-reloads running `capyd`)
-capy config                     # Show current retention days & monitoring schedule
-capy config set --retention-days 3 --schedule on --start 09:00 --end 18:30 --weekdays-only true
-capy config set --retention-days 0   # Pure-text mode (no visual snapshots saved)
-capy config set --schedule off       # Disable schedule restriction (24/7 monitoring)
-
-# Privacy & Burn-after-reading
-capy burn --last 15m            # Physically wipe text + visual snapshots from the last 15m
-
-# Opt-in meeting marker & transcript stitching (never records in background)
-capy rec start "Project Review"
-capy rec stop --note "[Client] Confirm contract terms before Tuesday / [Me] Update project schedule"
-
-# Standard stdio MCP Server (invoked automatically by Claude / Codex / Antigravity / Cursor)
-capy mcp
-
-# Native macOS SwiftUI Time Shuttle (7-day HEIC visual rewind + OCR click-to-copy)
-bash macos-shuttle/build_shuttle.sh
-capy shuttle
-```
-
-## Configuration (`~/.config/capy/config.toml`)
-
-Generated automatically on first run (`capy init` or `capy start`):
-- `retention_days = 7` (set to `0` for pure-text mode with zero visual snapshots)
-- `capture_interval_ms = 3000` (L1 adaptive backoff stretches to 9–12s on noisy windows)
-- `ocr_level = "accurate"` (supports CJK + English; set `"fast"` for English-only ultra-low CPU)
-- `allow_apps`, `deny_apps`, `deny_window_titles`, `deny_url_keywords`
-- `[work_schedule]` (`enabled`, `weekdays_only`, `start_time = "09:00"`, `end_time = "18:00"`)
-
-## License
-
-Licensed under the [GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE).
+[Product guide](./docs/product-guide.md) · [Privacy and access](./docs/product-guide.md#privacy-and-access) · [MCP reference](./docs/product-guide.md#mcp-reference) · [GPL-3.0-only](./LICENSE)

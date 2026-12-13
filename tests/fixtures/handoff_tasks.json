@@ -1,0 +1,198 @@
+[
+  {
+    "id": "checkout",
+    "query": {"source_app":"Claude"},
+    "next": "按含等号的包邮要求修正 $50 边界，重新执行测试。",
+    "sessions": [
+      ["source",300,"Claude","Checkout","project:store","Patch shipping.js. Free shipping starts at $50 inclusive.",null],
+      ["evidence",220,"Terminal","store tests","app:Terminal","shipping.js FAIL expected $0 shipping at $50, got $5",null],
+      ["other",160,"Terminal","sandbox","project:sandbox","shipping.js PASS in sandbox",null]
+    ]
+  },
+  {
+    "id": "unlabelled-project",
+    "query": {"source_app":"Claude"},
+    "next": "核对店铺的税额舍入失败，不能用沙盒的通过记录结案。",
+    "sessions": [
+      ["source",330,"Claude","Store tax","project:store","Verify rounding in tax_rules.py",null],
+      ["evidence",240,"Terminal","store","app:Terminal","tax_rules.py store FAIL on half cents",null],
+      ["other",180,"Terminal","sandbox","app:Terminal","tax_rules.py sandbox PASS",null]
+    ]
+  },
+  {
+    "id": "terminal-windows",
+    "query": {"source_app":"Claude Code"},
+    "next": "根据另一终端窗口的失败输出检查缓存过期逻辑。",
+    "sessions": [
+      ["source",310,"Terminal","Claude Code — proxy","git:proxy","Refactored expiry.rs, run cache tests",null],
+      ["evidence",180,"Terminal","cargo test","git:proxy","expiry.rs FAIL stale entry after TTL",null]
+    ]
+  },
+  {
+    "id": "implicit-confirmation",
+    "query": {"source_app":"Claude"},
+    "next": "核实客户对恰好 50 元的确认，再补等号边界测试。",
+    "sessions": [
+      ["source",240,"Claude","商城运费","project:cart","运费门槛是否包含等号？先改 freight.ts",null],
+      ["evidence",150,"WeChat","商城产品组","chat:WeChat:商城产品组","确认，正好五十元也免。",null],
+      ["evidence",100,"Terminal","cart tests","git:cart","freight.ts missing boundary fixture",null]
+    ]
+  },
+  {
+    "id": "earlier-repro",
+    "query": {"source_app":"Cursor"},
+    "next": "按先前复现步骤重测离线上传。",
+    "sessions": [
+      ["evidence",1140,"Notes","Offline repro","project:media","Offline upload fails after two reconnects",null],
+      ["source",240,"Cursor","upload.swift — media","project:media","Retry handling updated in upload.swift",null]
+    ]
+  },
+  {
+    "id": "web-claude",
+    "query": {"source_app":"Claude"},
+    "next": "按日志中的 429 加入退避，忽略仿冒域名页面。",
+    "sessions": [
+      ["source",320,"Safari","API limits","domain:claude.ai","Update backoff.go for importer","https://claude.ai/chat/importer"],
+      ["evidence",250,"iTerm2","logs","app:iTerm2","backoff.go retry burst HTTP 429",null],
+      ["other",90,"Safari","Other thread","domain:claude.ai.example","Remove all retries","https://claude.ai.example/chat/demo"]
+    ]
+  },
+  {
+    "id": "web-chatgpt",
+    "query": {"source_app":"ChatGPT"},
+    "next": "根据规范将默认分页大小限制到 100。",
+    "sessions": [
+      ["source",330,"Chrome","Pagination","domain:chatgpt.com","Check page_size in listing.ts","https://chatgpt.com/c/abc"],
+      ["evidence",210,"Safari","listing.ts API","domain:docs.example","Maximum page_size is 100","https://docs.example/pagination"],
+      ["other",120,"Codex","New chat","app:Codex","Continue from ChatGPT about an older report",null]
+    ]
+  },
+  {
+    "id": "topic-disambiguation",
+    "query": {"source_app":"Claude","topic":"退款"},
+    "next": "根据财务确认，把退款期限改为 7 天。",
+    "sessions": [
+      ["source",380,"Claude","售后","app:Claude","待核对退款期限，暂定 14 天",null],
+      ["evidence",300,"WeChat","财务","chat:WeChat:财务","退款期限最终定为 7 天",null],
+      ["other",120,"Claude","搜索","app:Claude","新增商品搜索过滤器",null]
+    ]
+  },
+  {
+    "id": "same-keyword-private",
+    "query": {"source_app":"Codex","topic":"发票"},
+    "next": "根据企业开票接口缺少税号的错误补字段，排除私人报销。",
+    "sessions": [
+      ["source",300,"Codex","企业发票接口","git:billing","修复发票提交失败",null],
+      ["evidence",210,"Terminal","billing ci","git:billing","Missing required field tax_id",null],
+      ["private",130,"Messages","家人报销","chat:Messages:家人报销","个人门诊发票明天帮我拿一下","https://family.example/receipt"]
+    ]
+  },
+  {
+    "id": "git-repo",
+    "query": {"source_app":"Cursor"},
+    "next": "依据迁移报错先清理重复主键。",
+    "sessions": [
+      ["source",300,"Cursor","migration.sql — ledger","git:ledger","Apply migration for transaction IDs",null],
+      ["evidence",160,"Terminal","psql","git:ledger","Duplicate key on transaction_id 112",null],
+      ["other",130,"Terminal","staging","git:catalog","Schema migration completed",null]
+    ]
+  },
+  {
+    "id": "failure-then-pass",
+    "query": {"source_app":"Codex"},
+    "next": "确认修复后的新测试已通过，继续回归测试。",
+    "sessions": [
+      ["evidence",400,"Terminal","first run","git:parser","parser.rs FAIL empty input",null],
+      ["source",300,"Codex","Parser","git:parser","Handle empty input in parser.rs",null],
+      ["evidence",180,"Terminal","second run","git:parser","parser.rs PASS empty input after patch",null]
+    ]
+  },
+  {
+    "id": "pass-then-failure",
+    "query": {"source_app":"Claude"},
+    "next": "以新失败为准，排查夏令时转换。",
+    "sessions": [
+      ["evidence",500,"Terminal","UTC","app:Terminal","timezone.py PASS UTC roundtrip",null],
+      ["source",300,"Claude","Timezone","app:Claude","Extend timezone.py to local clocks",null],
+      ["evidence",130,"Terminal","DST","app:Terminal","timezone.py FAIL at DST transition",null]
+    ]
+  },
+  {
+    "id": "multiple-files",
+    "query": {"source_app":"claude-code"},
+    "next": "核对后端与前端的金额单位，修正前端转换。",
+    "sessions": [
+      ["source",310,"iTerm2","Claude Code — cart","app:iTerm2","Check payment.go and receipt.tsx.",null],
+      ["evidence",220,"Terminal","backend","app:Terminal","payment.go emits cents",null],
+      ["evidence",150,"Cursor","receipt.tsx — cart","project:cart","UI renders amount as dollars",null]
+    ]
+  },
+  {
+    "id": "chinese-topic",
+    "query": {"source_app":"Cursor","topic":"导出"},
+    "next": "遵循产品确认移除水印，保留页码。",
+    "sessions": [
+      ["source",350,"Cursor","导出配置","project:report","当前 PDF 带水印和页码",null],
+      ["evidence",200,"WeChat","产品","chat:WeChat:产品","导出 PDF 取消水印，页码保留",null],
+      ["other",120,"Notes","个人笔记","app:Notes","周末整理照片",null]
+    ]
+  },
+  {
+    "id": "thread-history",
+    "query": {"source_app":"Claude"},
+    "next": "保留只读约束，改用 GET 重测。",
+    "sessions": [
+      ["source",430,"Claude","Audit","app:Claude","Read-only requests required",null],
+      ["other",360,"Claude","Drafts","app:Claude","Write database fixtures",null],
+      ["source",240,"Claude","Audit","app:Claude","Review audit_client.rb",null],
+      ["evidence",110,"Terminal","request spec","app:Terminal","audit_client.rb POST rejected, use GET",null]
+    ]
+  },
+  {
+    "id": "codex-cli",
+    "query": {"source_app":"Codex"},
+    "next": "根据设备日志检查重连后重复订阅。",
+    "sessions": [
+      ["source",310,"Ghostty","Codex — sync","app:Ghostty","Updated reconnect.kt",null],
+      ["evidence",155,"Console","Android logs","app:Console","reconnect.kt duplicate subscription after resume",null],
+      ["other",110,"Terminal","shell","app:Terminal","Ask Codex to prepare release notes",null]
+    ]
+  },
+  {
+    "id": "bundle-id",
+    "query": {"source_app":"sample.Editor"},
+    "next": "根据构建错误补上缺失的头文件。",
+    "sessions": [
+      ["source",250,"Editor","Renderer","git:graphics","Update renderer.cpp",null],
+      ["evidence",130,"Terminal","build","git:graphics","renderer.cpp missing graphics.h",null]
+    ]
+  },
+  {
+    "id": "same-browser-tabs",
+    "query": {"source_app":"ChatGPT","topic":"OAuth"},
+    "next": "按浏览器另一标签页的文档启用 PKCE。",
+    "sessions": [
+      ["source",290,"Safari","OAuth integration","domain:chatgpt.com","Check OAuth client requirements","https://chatgpt.com/c/login"],
+      ["evidence",200,"Safari","OAuth documentation","domain:id.example","PKCE is mandatory for public clients","https://id.example/oauth"]
+    ]
+  },
+  {
+    "id": "explicit-window",
+    "query": {"source_app":"Claude","window_minutes":30},
+    "next": "依据 20 分钟前的日志修正时钟偏差。",
+    "sessions": [
+      ["evidence",1440,"Terminal","logs","git:sync","Clock skew exceeds 60 seconds",null],
+      ["source",240,"Claude","Clock sync","git:sync","Investigate clock mismatch",null],
+      ["other",3000,"Terminal","old run","git:sync","Previous build passed",null]
+    ]
+  },
+  {
+    "id": "older-source",
+    "query": {"source_app":"ChatGPT","lookback_days":30},
+    "next": "继续上月的 CSV 导入，补充带引号的字段测试。",
+    "sessions": [
+      ["source",1728300,"ChatGPT","CSV","app:ChatGPT","Review csv_reader.java",null],
+      ["evidence",1728210,"Terminal","tests","app:Terminal","csv_reader.java FAIL quoted comma",null]
+    ]
+  }
+]

@@ -1,8 +1,13 @@
+mod app_ocr;
 pub mod bridge;
+mod codec;
 pub mod config;
 pub mod daemon;
 pub mod db;
 pub mod init;
+pub mod macos_apps;
+pub mod maintenance;
 pub mod mcp;
 pub mod pipeline;
 pub mod privacy;
+pub mod ui;

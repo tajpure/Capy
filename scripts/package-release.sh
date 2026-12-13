@@ -20,11 +20,22 @@ NPM_DIR="$ROOT_DIR/npm/capy-cli"
 
 echo "Building Capy ${TAG} (${TARGET})..."
 cargo build --release --bins
+bash "$ROOT_DIR/macos-shuttle/build_shuttle.sh"
 
 BIN_DIR="$ROOT_DIR/target/release"
-if [ ! -x "$BIN_DIR/capy" ] || [ ! -x "$BIN_DIR/capyd" ]; then
-  echo "Release binaries not found in $BIN_DIR" >&2
+SHUTTLE_APP="$BIN_DIR/CapyShuttle.app"
+MENU_APP="$BIN_DIR/CapydMenu.app"
+if [ ! -x "$BIN_DIR/capy" ] || [ ! -x "$BIN_DIR/capyd" ] || [ ! -d "$SHUTTLE_APP" ] || [ ! -d "$MENU_APP" ]; then
+  echo "Release artifacts not found in $BIN_DIR" >&2
   exit 1
+fi
+
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+  echo "Signing binaries with identity: $CODESIGN_IDENTITY"
+  codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$BIN_DIR/capy"
+  codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$BIN_DIR/capyd"
+  codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$SHUTTLE_APP"
+  codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$MENU_APP"
 fi
 
 rm -rf "$STAGE_DIR"
@@ -32,21 +43,27 @@ mkdir -p "$STAGE_DIR" "$DIST_DIR"
 
 cp "$BIN_DIR/capy" "$STAGE_DIR/capy"
 cp "$BIN_DIR/capyd" "$STAGE_DIR/capyd"
+cp -R "$SHUTTLE_APP" "$STAGE_DIR/CapyShuttle.app"
+cp -R "$MENU_APP" "$STAGE_DIR/CapydMenu.app"
 cp "$ROOT_DIR/LICENSE" "$STAGE_DIR/LICENSE"
 cp "$ROOT_DIR/README.md" "$STAGE_DIR/README.md"
 chmod 755 "$STAGE_DIR/capy" "$STAGE_DIR/capyd"
 
-tar -C "$STAGE_DIR" -czf "$ARCHIVE_PATH" capy capyd LICENSE README.md
+tar -C "$STAGE_DIR" -czf "$ARCHIVE_PATH" capy capyd CapydMenu.app CapyShuttle.app LICENSE README.md
 rm -rf "$STAGE_DIR"
 
 SHA256="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA256" "$ARCHIVE_NAME" > "${ARCHIVE_PATH}.sha256"
 cp "${ARCHIVE_PATH}.sha256" "$DIST_DIR/checksums.txt"
+bash "$ROOT_DIR/scripts/package-setup.sh" "$ARCHIVE_PATH"
 
 # Stage npm package binaries & sync version/license
+rm -rf "$NPM_DIR/bin"
 mkdir -p "$NPM_DIR/bin"
 cp "$BIN_DIR/capy" "$NPM_DIR/bin/capy"
 cp "$BIN_DIR/capyd" "$NPM_DIR/bin/capyd"
+cp -R "$SHUTTLE_APP" "$NPM_DIR/bin/CapyShuttle.app"
+cp -R "$MENU_APP" "$NPM_DIR/bin/CapydMenu.app"
 chmod 755 "$NPM_DIR/bin/capy" "$NPM_DIR/bin/capyd"
 cp "$ROOT_DIR/LICENSE" "$NPM_DIR/LICENSE"
 

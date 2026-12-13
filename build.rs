@@ -5,6 +5,9 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=swift-bridge/CapyMacOS.swift");
 
+    println!("cargo:rerun-if-changed=swift-bridge/Reading.swift");
+    println!("cargo:rerun-if-changed=macos-shuttle/Sources/OCRReading.swift");
+
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "macos" {
         return;
@@ -35,6 +38,8 @@ fn main() {
             "-target",
             &swift_target,
             "swift-bridge/CapyMacOS.swift",
+            "swift-bridge/Reading.swift",
+            "macos-shuttle/Sources/OCRReading.swift",
             "-o",
         ])
         .arg(&lib_path)
@@ -77,6 +82,8 @@ fn main() {
         "ScreenCaptureKit",
         "ImageIO",
         "UniformTypeIdentifiers",
+        "Security",
+        "CryptoKit",
     ] {
         println!("cargo:rustc-link-lib=framework={}", fw);
     }

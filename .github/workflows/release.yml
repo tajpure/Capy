@@ -34,15 +34,14 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
-      - name: Run tests
-        run: cargo test
-
-      - name: Resolve version & package release artifacts
-        id: pkg
+      - name: Verify tag matches Cargo.toml version
+        id: ver
         run: |
-          chmod +x scripts/package-release.sh scripts/install.sh
-          ./scripts/package-release.sh
           VERSION="$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read version from Cargo.toml" >&2
+            exit 1
+          fi
           TAG="${{ github.ref_name }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
@@ -50,8 +49,23 @@ jobs:
               TAG="v${VERSION}"
             fi
           fi
+          if [ "$TAG" != "v${VERSION}" ]; then
+            echo "Version mismatch: release tag '${TAG}' does not match Cargo.toml version 'v${VERSION}'." >&2
+            exit 1
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Package release artifacts (capy + capyd + CapydMenu.app + CapyShuttle.app)
+        id: pkg
+        run: |
+          chmod +x scripts/package-release.sh scripts/install.sh macos-shuttle/build_shuttle.sh
+          ./scripts/package-release.sh
+          echo "version=${{ steps.ver.outputs.version }}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ steps.ver.outputs.tag }}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         env:
@@ -64,6 +78,7 @@ jobs:
           else
             gh release create "$TAG" \
               "$ARCHIVE" \
+              "${ARCHIVE%.tar.gz}-setup.zip" \
               "${ARCHIVE}.sha256" \
               dist/checksums.txt \
               --title "Capy ${TAG}" \

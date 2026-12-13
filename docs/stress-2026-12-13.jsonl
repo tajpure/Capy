@@ -1,0 +1,86 @@
+{"run": 1, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.152, "rows_per_s": 6594, "db_bytes": 1028096}
+{"run": 1, "stage": "indexed", "rows": 1000, "n": 100, "p50_ms": 1.055, "p95_ms": 1.15, "p99_ms": 1.179, "max_ms": 1.189}
+{"run": 1, "stage": "miss", "rows": 1000, "n": 100, "p50_ms": 0.601, "p95_ms": 0.651, "p99_ms": 0.691, "max_ms": 0.695}
+{"run": 1, "stage": "detail", "rows": 1000, "n": 100, "p50_ms": 0.566, "p95_ms": 0.618, "p99_ms": 0.646, "max_ms": 0.647}
+{"run": 1, "stage": "resume", "rows": 1000, "n": 100, "p50_ms": 1.626, "p95_ms": 1.734, "p99_ms": 1.807, "max_ms": 1.846}
+{"run": 1, "stage": "common", "rows": 1000, "n": 100, "p50_ms": 2.266, "p95_ms": 2.362, "p99_ms": 2.393, "max_ms": 2.393}
+{"run": 1, "stage": "short_miss", "rows": 1000, "n": 100, "p50_ms": 1.397, "p95_ms": 1.466, "p99_ms": 1.511, "max_ms": 1.516}
+{"run": 1, "stage": "rare3", "rows": 1000, "n": 100, "p50_ms": 0.633, "p95_ms": 0.695, "p99_ms": 0.708, "max_ms": 0.735}
+{"run": 1, "stage": "rare", "rows": 1000, "n": 100, "p50_ms": 3.233, "p95_ms": 3.351, "p99_ms": 3.373, "max_ms": 3.378}
+{"run": 1, "stage": "import", "rows": 10000, "added": 9000, "seconds": 1.299, "rows_per_s": 6926, "db_bytes": 8990720}
+{"run": 1, "stage": "indexed", "rows": 10000, "n": 100, "p50_ms": 2.386, "p95_ms": 2.581, "p99_ms": 2.664, "max_ms": 2.943}
+{"run": 1, "stage": "miss", "rows": 10000, "n": 100, "p50_ms": 0.59, "p95_ms": 0.645, "p99_ms": 0.656, "max_ms": 0.672}
+{"run": 1, "stage": "detail", "rows": 10000, "n": 100, "p50_ms": 0.58, "p95_ms": 0.636, "p99_ms": 0.665, "max_ms": 0.679}
+{"run": 1, "stage": "resume", "rows": 10000, "n": 100, "p50_ms": 9.16, "p95_ms": 14.242, "p99_ms": 14.451, "max_ms": 14.539}
+{"run": 1, "stage": "common", "rows": 10000, "n": 100, "p50_ms": 17.293, "p95_ms": 17.806, "p99_ms": 19.797, "max_ms": 20.074}
+{"run": 1, "stage": "short_miss", "rows": 10000, "n": 100, "p50_ms": 13.796, "p95_ms": 16.179, "p99_ms": 19.327, "max_ms": 20.598}
+{"run": 1, "stage": "rare3", "rows": 10000, "n": 100, "p50_ms": 0.615, "p95_ms": 0.664, "p99_ms": 0.7, "max_ms": 0.707}
+{"run": 1, "stage": "rare", "rows": 10000, "n": 100, "p50_ms": 39.771, "p95_ms": 40.449, "p99_ms": 40.599, "max_ms": 41.192}
+{"run": 1, "stage": "import", "rows": 50000, "added": 40000, "seconds": 6.633, "rows_per_s": 6031, "db_bytes": 45432832}
+{"run": 1, "stage": "indexed", "rows": 50000, "n": 100, "p50_ms": 2.987, "p95_ms": 3.608, "p99_ms": 3.789, "max_ms": 3.835}
+{"run": 1, "stage": "miss", "rows": 50000, "n": 100, "p50_ms": 0.59, "p95_ms": 0.637, "p99_ms": 0.663, "max_ms": 0.698}
+{"run": 1, "stage": "detail", "rows": 50000, "n": 100, "p50_ms": 0.588, "p95_ms": 0.633, "p99_ms": 0.652, "max_ms": 0.661}
+{"run": 1, "stage": "resume", "rows": 50000, "n": 100, "p50_ms": 44.321, "p95_ms": 59.406, "p99_ms": 60.956, "max_ms": 61.582}
+{"run": 1, "stage": "common", "rows": 50000, "n": 100, "p50_ms": 82.043, "p95_ms": 86.525, "p99_ms": 88.404, "max_ms": 95.445}
+{"run": 1, "stage": "short_miss", "rows": 50000, "n": 100, "p50_ms": 67.166, "p95_ms": 73.453, "p99_ms": 76.219, "max_ms": 80.479}
+{"run": 1, "stage": "rare3", "rows": 50000, "n": 100, "p50_ms": 0.621, "p95_ms": 0.673, "p99_ms": 0.688, "max_ms": 0.707}
+{"run": 1, "stage": "rare", "rows": 50000, "n": 100, "p50_ms": 199.744, "p95_ms": 207.061, "p99_ms": 210.686, "max_ms": 213.837}
+{"run": 1, "stage": "mixed", "rows": 50000, "clients": 1, "write": false, "seconds": 3.706, "qps": 53.96, "end_rss_kib": [14928], "phase_child_cpu_s": 3.612, "n": 200, "p50_ms": 4.959, "p95_ms": 67.926, "p99_ms": 81.845, "max_ms": 88.482}
+{"run": 1, "stage": "mixed", "rows": 50000, "clients": 4, "write": false, "seconds": 4.605, "qps": 173.74, "end_rss_kib": [16048, 16016, 16064, 15920], "phase_child_cpu_s": 17.53, "n": 800, "p50_ms": 6.179, "p95_ms": 89.227, "p99_ms": 102.367, "max_ms": 105.553}
+{"run": 1, "stage": "mixed", "rows": 50000, "clients": 8, "write": false, "seconds": 6.74, "qps": 237.4, "end_rss_kib": [17776, 17776, 17776, 17760, 17776, 17776, 17760, 17712], "phase_child_cpu_s": 43.859, "n": 1600, "p50_ms": 8.058, "p95_ms": 130.984, "p99_ms": 164.604, "max_ms": 179.498}
+{"run": 1, "stage": "mixed", "rows": 50000, "clients": 16, "write": false, "seconds": 13.855, "qps": 230.96, "end_rss_kib": [17728, 17760, 17792, 17776, 17760, 17776, 17744, 17760, 17760, 17776, 17760, 17792, 17760, 17744, 17776, 17792], "phase_child_cpu_s": 89.243, "n": 3200, "p50_ms": 9.854, "p95_ms": 283.247, "p99_ms": 344.358, "max_ms": 426.036}
+{"run": 1, "stage": "privacy", "clients": 8, "checks": 64}
+{"run": 1, "stage": "parallel_import", "added": 5000, "seconds": 1.366}
+{"run": 1, "stage": "mixed", "rows": 50000, "clients": 8, "write": true, "seconds": 8.082, "qps": 197.97, "end_rss_kib": [22912, 22752, 23936, 22864, 23232, 23328, 23616, 22752], "phase_child_cpu_s": 52.663, "n": 1600, "p50_ms": 10.649, "p95_ms": 158.106, "p99_ms": 183.724, "max_ms": 257.505}
+{"run": 1, "stage": "reopen", "rows": 55000, "ms": 19.35}
+{"run": 1, "stage": "verified_export", "rows": 60000, "duplicates_skipped": 5000}
+{"run": 1, "stage": "done", "rows": 60000}
+{"run": 2, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.349, "rows_per_s": 2862, "db_bytes": 1028096}
+{"run": 2, "stage": "indexed", "rows": 1000, "n": 100, "p50_ms": 1.115, "p95_ms": 1.281, "p99_ms": 1.314, "max_ms": 1.398}
+{"run": 2, "stage": "miss", "rows": 1000, "n": 100, "p50_ms": 0.613, "p95_ms": 0.67, "p99_ms": 0.73, "max_ms": 0.783}
+{"run": 2, "stage": "detail", "rows": 1000, "n": 100, "p50_ms": 0.583, "p95_ms": 0.648, "p99_ms": 0.697, "max_ms": 0.73}
+{"run": 2, "stage": "resume", "rows": 1000, "n": 100, "p50_ms": 1.65, "p95_ms": 1.785, "p99_ms": 1.836, "max_ms": 1.929}
+{"run": 2, "stage": "common", "rows": 1000, "n": 100, "p50_ms": 2.264, "p95_ms": 2.378, "p99_ms": 2.411, "max_ms": 2.464}
+{"run": 2, "stage": "short_miss", "rows": 1000, "n": 100, "p50_ms": 1.401, "p95_ms": 1.47, "p99_ms": 1.496, "max_ms": 1.502}
+{"run": 2, "stage": "rare3", "rows": 1000, "n": 100, "p50_ms": 0.633, "p95_ms": 0.685, "p99_ms": 0.7, "max_ms": 0.701}
+{"run": 2, "stage": "rare_limit1", "rows": 1000, "n": 100, "p50_ms": 0.726, "p95_ms": 1.211, "p99_ms": 1.767, "max_ms": 1.816}
+{"run": 2, "stage": "rare", "rows": 1000, "n": 100, "p50_ms": 3.264, "p95_ms": 3.881, "p99_ms": 3.998, "max_ms": 4.043}
+{"run": 2, "stage": "import", "rows": 10000, "added": 9000, "seconds": 1.288, "rows_per_s": 6987, "db_bytes": 8990720}
+{"run": 2, "stage": "indexed", "rows": 10000, "n": 100, "p50_ms": 2.412, "p95_ms": 2.665, "p99_ms": 2.974, "max_ms": 3.143}
+{"run": 2, "stage": "miss", "rows": 10000, "n": 100, "p50_ms": 0.593, "p95_ms": 0.646, "p99_ms": 0.658, "max_ms": 0.677}
+{"run": 2, "stage": "detail", "rows": 10000, "n": 100, "p50_ms": 0.576, "p95_ms": 0.638, "p99_ms": 0.655, "max_ms": 0.657}
+{"run": 2, "stage": "resume", "rows": 10000, "n": 100, "p50_ms": 9.215, "p95_ms": 14.101, "p99_ms": 14.512, "max_ms": 14.75}
+{"run": 2, "stage": "common", "rows": 10000, "n": 100, "p50_ms": 17.315, "p95_ms": 17.754, "p99_ms": 17.869, "max_ms": 18.255}
+{"run": 2, "stage": "short_miss", "rows": 10000, "n": 100, "p50_ms": 13.679, "p95_ms": 14.341, "p99_ms": 15.106, "max_ms": 15.672}
+{"run": 2, "stage": "rare3", "rows": 10000, "n": 100, "p50_ms": 0.606, "p95_ms": 0.643, "p99_ms": 0.659, "max_ms": 0.675}
+{"run": 2, "stage": "rare_limit1", "rows": 10000, "n": 100, "p50_ms": 0.647, "p95_ms": 0.703, "p99_ms": 0.721, "max_ms": 0.733}
+{"run": 2, "stage": "rare", "rows": 10000, "n": 100, "p50_ms": 39.882, "p95_ms": 41.096, "p99_ms": 42.659, "max_ms": 44.027}
+{"run": 2, "stage": "import", "rows": 50000, "added": 40000, "seconds": 6.438, "rows_per_s": 6213, "db_bytes": 45432832}
+{"run": 2, "stage": "indexed", "rows": 50000, "n": 100, "p50_ms": 3.102, "p95_ms": 3.881, "p99_ms": 4.014, "max_ms": 4.251}
+{"run": 2, "stage": "miss", "rows": 50000, "n": 100, "p50_ms": 0.587, "p95_ms": 0.649, "p99_ms": 0.668, "max_ms": 0.68}
+{"run": 2, "stage": "detail", "rows": 50000, "n": 100, "p50_ms": 0.592, "p95_ms": 0.663, "p99_ms": 0.701, "max_ms": 0.704}
+{"run": 2, "stage": "resume", "rows": 50000, "n": 100, "p50_ms": 45.87, "p95_ms": 60.548, "p99_ms": 62.051, "max_ms": 65.425}
+{"run": 2, "stage": "common", "rows": 50000, "n": 100, "p50_ms": 80.891, "p95_ms": 81.791, "p99_ms": 82.217, "max_ms": 82.377}
+{"run": 2, "stage": "short_miss", "rows": 50000, "n": 100, "p50_ms": 67.028, "p95_ms": 69.094, "p99_ms": 71.727, "max_ms": 76.372}
+{"run": 2, "stage": "rare3", "rows": 50000, "n": 100, "p50_ms": 0.614, "p95_ms": 0.667, "p99_ms": 0.7, "max_ms": 0.717}
+{"run": 2, "stage": "rare_limit1", "rows": 50000, "n": 100, "p50_ms": 0.654, "p95_ms": 0.714, "p99_ms": 0.734, "max_ms": 0.739}
+{"run": 2, "stage": "rare", "rows": 50000, "n": 100, "p50_ms": 199.831, "p95_ms": 205.854, "p99_ms": 216.526, "max_ms": 217.336}
+{"run": 2, "stage": "mixed", "rows": 50000, "clients": 1, "write": false, "seconds": 3.68, "qps": 54.35, "end_rss_kib": [14832], "phase_child_cpu_s": 3.577, "n": 200, "p50_ms": 4.886, "p95_ms": 67.346, "p99_ms": 81.397, "max_ms": 81.662}
+{"run": 2, "stage": "mixed", "rows": 50000, "clients": 4, "write": false, "seconds": 4.678, "qps": 171.01, "end_rss_kib": [16096, 16208, 16112, 16256], "phase_child_cpu_s": 17.691, "n": 800, "p50_ms": 6.204, "p95_ms": 92.124, "p99_ms": 102.214, "max_ms": 117.788}
+{"run": 2, "stage": "mixed", "rows": 50000, "clients": 8, "write": false, "seconds": 6.731, "qps": 237.69, "end_rss_kib": [17728, 17744, 17712, 17680, 17744, 17680, 17728, 17712], "phase_child_cpu_s": 43.564, "n": 1600, "p50_ms": 7.663, "p95_ms": 132.793, "p99_ms": 160.213, "max_ms": 275.674}
+{"run": 2, "stage": "mixed", "rows": 50000, "clients": 16, "write": false, "seconds": 14.103, "qps": 226.9, "end_rss_kib": [16528, 16560, 16528, 16416, 16544, 16544, 16496, 16432, 16512, 16592, 16560, 16576, 16560, 16512, 16512, 16560], "phase_child_cpu_s": 89.296, "n": 3200, "p50_ms": 10.447, "p95_ms": 285.019, "p99_ms": 346.273, "max_ms": 502.246}
+{"run": 2, "stage": "privacy", "clients": 8, "checks": 64}
+{"run": 2, "stage": "parallel_import", "added": 5000, "seconds": 1.542}
+{"run": 2, "stage": "mixed", "rows": 50000, "clients": 8, "write": true, "seconds": 15.806, "qps": 101.23, "end_rss_kib": [16992, 17280, 17504, 17184, 17008, 17552, 17632, 17440], "phase_child_cpu_s": 54.186, "n": 1600, "p50_ms": 12.957, "p95_ms": 354.882, "p99_ms": 492.229, "max_ms": 632.764}
+{"run": 2, "stage": "reopen", "rows": 55000, "ms": 33.51}
+{"run": 2, "stage": "verified_export", "rows": 60000, "duplicates_skipped": 5000}
+{"run": 2, "stage": "done", "rows": 60000}
+{"run": 3, "stage": "import", "rows": 1000, "added": 1000, "seconds": 0.141, "rows_per_s": 7106, "db_bytes": 1028096}
+{"run": 3, "stage": "import", "rows": 10000, "added": 9000, "seconds": 1.372, "rows_per_s": 6560, "db_bytes": 8990720}
+{"run": 3, "stage": "import", "rows": 50000, "added": 40000, "seconds": 6.889, "rows_per_s": 5806, "db_bytes": 45432832}
+{"run": 3, "stage": "mixed", "rows": 50000, "clients": 8, "write": false, "seconds": 7.094, "qps": 225.55, "end_rss_kib": [17808, 17808, 17776, 17728, 17776, 17760, 17744, 17744], "phase_child_cpu_s": 44.692, "n": 1600, "p50_ms": 8.165, "p95_ms": 144.721, "p99_ms": 168.542, "max_ms": 287.499}
+{"run": 3, "stage": "privacy", "clients": 8, "checks": 64}
+{"run": 3, "stage": "parallel_import", "added": 5000, "seconds": 1.826}
+{"run": 3, "stage": "mixed", "rows": 50000, "clients": 8, "write": true, "seconds": 9.23, "qps": 173.35, "end_rss_kib": [21424, 22432, 21264, 21680, 20576, 19904, 21648, 20144], "phase_child_cpu_s": 54.522, "n": 1600, "p50_ms": 11.28, "p95_ms": 177.857, "p99_ms": 228.171, "max_ms": 273.06}
+{"stage": "deny_all", "seconds": 60.73, "samples": 60, "rss_kib": [10656, 8800, 10976, 9104], "inventory": {"audio_chunks": 0, "frame_records": 0, "media_bytes": 0, "range": null, "sessions": 0}}
+{"stage": "synthetic_ticks", "ticks": 2500, "allowed": 2000, "denied": 500, "seconds": 5.256, "allowed_us": [1770, 4853, 17899, 47333]}

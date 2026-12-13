@@ -1,0 +1,12 @@
+{
+  "budget_title_unit": "重要财务文档标题",
+  "budget_content": "BUDGET_TEST_KEYWORD 正常内容",
+  "needle_phrase": "UNIQUE_NEEDLE_ALPHA 跨月需求确认：禁止导出无水印PDF",
+  "filler_phrase": "常规开发迭代记录与日志排查上下文",
+  "title_prefix": "网关重构 - 模块_",
+  "body_suffix": "排查微服务调用链延迟与内存占用",
+  "search_query": "禁止导出无水印",
+  "resume_topic": "网关重构",
+  "missing_topic": "不存在的超长主题词XYZ",
+  "short_token_prefix": "词"
+}

@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  check-macos-arm64:
+    name: Format, Lint, Test & Shuttle Build (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit and integration tests
+        env:
+          CAPY_DB_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        run: cargo test
+
+      - name: Check localized changes and Vision on synthetic frames
+        run: |
+          swiftc -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library swift-bridge/CapyMacOS.swift tests/CaptureDiff.swift -o target/capture-diff
+          cargo build --locked --bin capy
+          python3 tests/vision_handoff.py target/capture-diff target/debug/capy
+
+      - name: Check Shuttle OCR reading layout
+        run: bash macos-shuttle/build_shuttle.sh --test-reading
+
+      - name: Check Shuttle playback against encrypted frames
+        run: bash macos-shuttle/build_shuttle.sh --test-playback
+
+      - name: Check capture status transitions
+        run: bash macos-shuttle/build_shuttle.sh --test-status
+
+      - name: Build CapydMenu.app and CapyShuttle.app
+        run: bash macos-shuttle/build_shuttle.sh

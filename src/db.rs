@@ -1,11 +1,18 @@
 use crate::bridge::OcrBox;
-use anyhow::{Context, Result};
+use crate::config::{set_private_dir_perms, set_private_file_perms};
+use anyhow::{anyhow, Context, Result};
 use chrono::{Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// Hard upper bound on decompressed OCR boxes JSON payload (8 MiB) to prevent Zstd decompression bombs.
+const MAX_OCR_DECOMPRESS_BYTES: usize = 8 * 1024 * 1024;
+/// Hard cap on decomposed search terms per query to prevent Query Amplification DoS.
+const MAX_DECOMPOSED_TERMS: usize = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewSession {
@@ -97,7 +104,6 @@ pub struct FrameMeta {
 pub struct SessionDetail {
     pub session: SessionRecord,
     pub frames: Vec<FrameMeta>,
-    pub audio_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,10 +116,35 @@ pub struct CompanionExcerpt {
     pub started_at: i64,
     pub ended_at: i64,
     pub excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// Unresolved terminal runs are references only, never selected evidence.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeConflict {
+    pub file: String,
+    pub session_ids: Vec<i64>,
+}
+
+impl std::fmt::Display for ResumeConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Conflicting runs for {}. Project unverified. No result selected. Check",
+            self.file
+        )?;
+        for id in &self.session_ids {
+            write!(f, " #{id}")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResumeBundle {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<ResumeConflict>,
     pub topic: String,
     pub found: bool,
     pub anchor_window_start: Option<i64>,
@@ -129,8 +160,6 @@ pub struct ResumeBundle {
 pub struct PurgeReport {
     pub deleted_frame_rows: usize,
     pub deleted_frame_files: usize,
-    pub deleted_audio_rows: usize,
-    pub deleted_audio_files: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,8 +167,6 @@ pub struct BurnReport {
     pub deleted_sessions: usize,
     pub deleted_frame_rows: usize,
     pub deleted_frame_files: usize,
-    pub deleted_audio_rows: usize,
-    pub deleted_audio_files: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,157 +175,272 @@ pub struct DbStats {
     pub today_sessions: i64,
     pub today_tokens: i64,
     pub active_frames: i64,
-    pub active_audio_chunks: i64,
     pub db_size_bytes: u64,
+    pub db_wal_bytes: u64,
+    pub visual_cache_bytes: u64,
+    pub today_visual_cache_bytes: u64,
     pub media_cache_bytes: u64,
 }
 
-pub struct CapyDb {
-    conn: Connection,
-    db_path: PathBuf,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShuttleFrameExport {
+    pub id: i64,
+    pub session_id: i64,
+    pub image_path: String,
+    pub captured_at: i64,
+    pub ocr_boxes_zstd_b64: Option<String>,
 }
 
-impl CapyDb {
-    pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create parent dir for DB {}", path.display()))?;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShuttleSessionExport {
+    pub id: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search_terms: Vec<String>,
+    pub source_type: String,
+    pub app_bundle_id: String,
+    pub app_name: String,
+    pub window_title: String,
+    pub url: Option<String>,
+    pub context_anchor: Option<String>,
+    pub content: String,
+    pub token_estimate: i64,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub frames: Vec<ShuttleFrameExport>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Json,
+    Jsonl,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ExportFormat::Json => "json",
+            ExportFormat::Jsonl => "jsonl",
+            ExportFormat::Markdown => "markdown",
         }
-        let conn = Connection::open(path)
-            .with_context(|| format!("Failed to open SQLite database at {}", path.display()))?;
-
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;",
-        )
-        .context("Failed to configure SQLite pragmas")?;
-
-        let db = Self {
-            conn,
-            db_path: path.to_path_buf(),
-        };
-        db.init_schema()?;
-        Ok(db)
     }
 
-    fn init_schema(&self) -> Result<()> {
-        self.conn
-            .execute_batch(
-                "-- 1. Permanent immutable sessions table (Direction A single source of truth)
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    source_type TEXT NOT NULL DEFAULT 'screen',
-                    app_bundle_id TEXT NOT NULL,
-                    app_name TEXT NOT NULL,
-                    window_title TEXT,
-                    url TEXT,
-                    context_anchor TEXT,
-                    content TEXT NOT NULL,
-                    token_estimate INTEGER NOT NULL,
-                    started_at INTEGER NOT NULL,
-                    ended_at INTEGER NOT NULL
-                );
+    pub fn file_ext(&self) -> &'static str {
+        match self {
+            ExportFormat::Json => "json",
+            ExportFormat::Jsonl => "jsonl",
+            ExportFormat::Markdown => "md",
+        }
+    }
+}
 
-                -- 2. Full-text search virtual table (trigram tokenizer for CJK + English substrings)
-                CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-                    content,
-                    window_title,
-                    url,
-                    content='sessions',
-                    content_rowid='id',
-                    tokenize='trigram'
-                );
+#[derive(Debug, Clone, Default)]
+pub struct ExportFilter {
+    /// Include sessions with `ended_at >= since_ts`
+    pub since_ts: Option<i64>,
+    /// Include sessions with `started_at < until_ts`
+    pub until_ts: Option<i64>,
+    /// Case-insensitive substring match against `app_name` or `app_bundle_id`
+    pub app_filter: Option<String>,
+    /// Case-insensitive substring match against `content`, `window_title`, `url`, `context_anchor`
+    pub query: Option<String>,
+}
 
-                -- Keep FTS5 index atomically synced with sessions inserts, updates, and burns
-                CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
-                    INSERT INTO sessions_fts(rowid, content, window_title, url)
-                    VALUES (new.id, new.content, new.window_title, new.url);
-                END;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportFrame {
+    pub captured_at: i64,
+    pub frame_offset_ms: i64,
+    #[serde(default)]
+    #[serde(skip_serializing)]
+    pub original_image_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_rel_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_boxes_zstd_b64: Option<String>,
+}
 
-                CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
-                    INSERT INTO sessions_fts(sessions_fts, rowid, content, window_title, url)
-                    VALUES ('delete', old.id, old.content, old.window_title, old.url);
-                END;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportSession {
+    pub id: i64,
+    pub source_type: String,
+    pub app_bundle_id: String,
+    pub app_name: String,
+    pub window_title: Option<String>,
+    pub url: Option<String>,
+    pub context_anchor: Option<String>,
+    pub content: String,
+    pub token_estimate: i64,
+    pub started_at: i64,
+    pub ended_at: i64,
+    #[serde(default)]
+    pub frames: Vec<ExportFrame>,
+}
 
-                CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE ON sessions BEGIN
-                    INSERT INTO sessions_fts(sessions_fts, rowid, content, window_title, url)
-                    VALUES ('delete', old.id, old.content, old.window_title, old.url);
-                    INSERT INTO sessions_fts(rowid, content, window_title, url)
-                    VALUES (new.id, new.content, new.window_title, new.url);
-                END;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupManifest {
+    pub format_version: u32,
+    pub exported_at: i64,
+    pub app_version: String,
+    pub includes_images: bool,
+    pub session_count: usize,
+    pub frame_count: usize,
+    pub sessions: Vec<ExportSession>,
+}
 
-                -- 3. Short-term visual frames & zstd-compressed OCR bounding boxes (7-day auto-wipe)
-                CREATE TABLE IF NOT EXISTS frames (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
-                    video_chunk_path TEXT NOT NULL,
-                    frame_offset_ms INTEGER NOT NULL,
-                    ocr_boxes_zstd BLOB,
-                    captured_at INTEGER NOT NULL
-                );
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportReport {
+    pub format: String,
+    pub output_path: Option<String>,
+    pub with_images: bool,
+    pub sessions_exported: usize,
+    pub frames_exported: usize,
+    pub images_copied: usize,
+    pub images_missing: usize,
+    pub bytes_written: u64,
+}
 
-                -- 4. Short-term opt-in audio chunks (7-day auto-wipe)
-                CREATE TABLE IF NOT EXISTS audio_chunks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL,
-                    audio_file_path TEXT NOT NULL,
-                    duration_ms INTEGER NOT NULL,
-                    recorded_at INTEGER NOT NULL
-                );
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions {
+    pub skip_images: bool,
+    pub allow_duplicates: bool,
+    pub dry_run: bool,
+}
 
-                -- 5. Derived desktop topics layer (Direction B read-only derived view)
-                CREATE TABLE IF NOT EXISTS topics (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL UNIQUE,
-                    summary TEXT,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    updated_at INTEGER NOT NULL
-                );
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportReport {
+    pub source_path: String,
+    pub dry_run: bool,
+    pub total_in_backup: usize,
+    pub imported_sessions: usize,
+    pub skipped_duplicates: usize,
+    pub imported_frames: usize,
+    pub images_restored: usize,
+    pub config_restored: bool,
+    pub images_missing: usize,
+}
 
-                CREATE TABLE IF NOT EXISTS session_topics (
-                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
-                    assign_source TEXT NOT NULL,
-                    PRIMARY KEY (session_id, topic_id)
-                );
+#[derive(Debug, Clone, Default)]
+pub struct CleanFilter {
+    /// Delete records older than this timestamp (`ended_at < ts` / `captured_at < ts`)
+    pub older_than_ts: Option<i64>,
+    /// Delete records at or after this timestamp (`ended_at >= ts` / `captured_at >= ts`)
+    pub since_ts: Option<i64>,
+    /// Delete records starting before this timestamp (`started_at < ts` / `captured_at < ts`)
+    pub until_ts: Option<i64>,
+    /// Case-insensitive substring filter against `app_name` or `app_bundle_id`
+    pub app_filter: Option<String>,
+    /// Case-insensitive substring filter against `content`, `window_title`, `url`, `context_anchor`
+    pub query: Option<String>,
+    /// Specific session IDs to delete
+    pub session_ids: Vec<i64>,
+    /// Only remove visual frames while preserving permanent `sessions` text
+    pub media_only: bool,
+    /// Wipe all sessions, topics, and frames
+    pub all: bool,
+}
 
-                CREATE INDEX IF NOT EXISTS idx_sessions_time ON sessions(started_at, ended_at);
-                CREATE INDEX IF NOT EXISTS idx_frames_captured ON frames(captured_at);
-                CREATE INDEX IF NOT EXISTS idx_audio_recorded ON audio_chunks(recorded_at);
-                CREATE INDEX IF NOT EXISTS idx_session_topics_topic ON session_topics(topic_id);",
-            )
-            .context("Failed to initialize Capy SQLite + FTS5 schema")?;
-        Ok(())
+impl CleanFilter {
+    pub fn has_selective_criteria(&self) -> bool {
+        self.older_than_ts.is_some()
+            || self.since_ts.is_some()
+            || self.until_ts.is_some()
+            || self
+                .app_filter
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            || self
+                .query
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            || !self.session_ids.is_empty()
     }
 
+    pub fn has_session_only_criteria(&self) -> bool {
+        self.app_filter
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+            || self
+                .query
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            || !self.session_ids.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanReport {
+    pub dry_run: bool,
+    pub media_only: bool,
+    pub all: bool,
+    pub deleted_sessions: usize,
+    pub deleted_frame_rows: usize,
+    pub deleted_frame_files: usize,
+    pub deleted_orphan_topics: usize,
+    pub freed_media_bytes: u64,
+}
+
+pub struct CapyDb {
+    media_keys: Option<media::MediaKeys>,
+    conn: Connection,
+    db_path: PathBuf,
+    synonym_groups: Vec<Vec<String>>,
+    anchors: crate::config::AnchorRulesConfig,
+}
+
+use crate::codec::{decode_base64, encode_base64};
+impl CapyDb {
     pub fn insert_session_with_frames(
         &mut self,
         session: &NewSession,
         frames: &[NewFrame],
     ) -> Result<i64> {
-        let tx = self.conn.transaction()?;
+        self.write_capture(None, session, frames)
+    }
 
-        tx.execute(
-            "INSERT INTO sessions (
-                source_type, app_bundle_id, app_name, window_title, url,
-                context_anchor, content, token_estimate, started_at, ended_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                session.source_type,
-                session.app_bundle_id,
-                session.app_name,
-                session.window_title,
-                session.url,
-                session.context_anchor,
-                session.content,
-                session.token_estimate,
-                session.started_at,
-                session.ended_at,
-            ],
-        )?;
-        let session_id = tx.last_insert_rowid();
+    /// Update only an extant active row. A concurrent deletion must never
+    /// resurrect previously committed text. FTS triggers run in the same tx.
+    pub(crate) fn write_capture(
+        &mut self,
+        existing: Option<i64>,
+        session: &NewSession,
+        frames: &[NewFrame],
+    ) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        let session_id =
+            if let Some(id) = existing {
+                let changed = tx.execute(
+                "UPDATE sessions SET content=?1, token_estimate=?2, ended_at=?3, context_anchor=?4
+                 WHERE id=?5 AND started_at=?6 AND app_bundle_id=?7 AND source_type='screen'",
+                params![session.content,session.token_estimate,session.ended_at,
+                        session.context_anchor,id,session.started_at,session.app_bundle_id],
+            )?;
+                anyhow::ensure!(changed == 1, "Active capture was removed during checkpoint");
+                id
+            } else {
+                tx.execute(
+                    "INSERT INTO sessions (
+                    source_type, app_bundle_id, app_name, window_title, url,
+                    context_anchor, content, token_estimate, started_at, ended_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        session.source_type,
+                        session.app_bundle_id,
+                        session.app_name,
+                        session.window_title,
+                        session.url,
+                        session.context_anchor,
+                        session.content,
+                        session.token_estimate,
+                        session.started_at,
+                        session.ended_at,
+                    ],
+                )?;
+                tx.last_insert_rowid()
+            };
 
         for f in frames {
             tx.execute(
@@ -339,126 +481,20 @@ impl CapyDb {
             }
         }
 
+        search_index::flush(&tx)?;
         tx.commit()?;
         Ok(session_id)
     }
 
-    pub fn insert_audio_chunk(
-        &self,
-        session_id: Option<i64>,
-        audio_file_path: &str,
-        duration_ms: i64,
-        recorded_at: i64,
-    ) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO audio_chunks (session_id, audio_file_path, duration_ms, recorded_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![session_id, audio_file_path, duration_ms, recorded_at],
+    /// Fetch only the requested frame, checking ownership again at read time.
+    pub(crate) fn frame_ocr(&self, session_id: i64, frame_id: i64) -> Result<Vec<OcrBox>> {
+        let blob: Vec<u8> = self.conn.query_row(
+            "SELECT ocr_boxes_zstd FROM frames WHERE session_id = ?1 AND id = ?2
+             AND length(ocr_boxes_zstd) BETWEEN 1 AND ?3",
+            params![session_id, frame_id, MAX_OCR_DECOMPRESS_BYTES],
+            |row| row.get(0),
         )?;
-        Ok(self.conn.last_insert_rowid())
-    }
-
-    /// Search sessions using FTS5 trigram for >= 3 characters, with automatic indexed LIKE
-    /// fallback for 1-2 character CJK/short queries (e.g. "报价", "合同").
-    pub fn search_sessions(
-        &self,
-        query: &str,
-        since_ts: Option<i64>,
-        app_filter: Option<&str>,
-        limit: usize,
-        snippet_chars: usize,
-    ) -> Result<Vec<SearchHit>> {
-        let trimmed = query.trim();
-        let char_len = trimmed.chars().count();
-        let since_val = since_ts.unwrap_or(0);
-        let app_pat = app_filter
-            .map(|a| a.trim().to_lowercase())
-            .filter(|a| !a.is_empty());
-        let cap_limit = limit.clamp(1, 200) as i64;
-
-        let mut rows_out: Vec<SessionRecord> = Vec::new();
-
-        if char_len == 0 {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                        context_anchor, content, token_estimate, started_at, ended_at
-                 FROM sessions
-                 WHERE ended_at >= ?1
-                   AND (?2 IS NULL OR lower(app_name) LIKE ?2 OR lower(app_bundle_id) LIKE ?2)
-                 ORDER BY started_at DESC
-                 LIMIT ?3",
-            )?;
-            let app_like = app_pat.map(|p| format!("%{}%", p));
-            let mapped = stmt.query_map(params![since_val, app_like, cap_limit], map_session_row)?;
-            for r in mapped {
-                rows_out.push(r?);
-            }
-        } else if char_len >= 3 {
-            // Safe FTS5 phrase query escaping internal double quotes
-            let fts_expr = format!("\"{}\"", trimmed.replace('"', "\"\""));
-            let mut stmt = self.conn.prepare(
-                "SELECT s.id, s.source_type, s.app_bundle_id, s.app_name, s.window_title, s.url,
-                        s.context_anchor, s.content, s.token_estimate, s.started_at, s.ended_at
-                 FROM sessions_fts f
-                 JOIN sessions s ON s.id = f.rowid
-                 WHERE sessions_fts MATCH ?1
-                   AND s.ended_at >= ?2
-                   AND (?3 IS NULL OR lower(s.app_name) LIKE ?3 OR lower(s.app_bundle_id) LIKE ?3)
-                 ORDER BY s.started_at DESC
-                 LIMIT ?4",
-            )?;
-            let app_like = app_pat.clone().map(|p| format!("%{}%", p));
-            let mapped =
-                stmt.query_map(params![fts_expr, since_val, app_like, cap_limit], map_session_row)?;
-            for r in mapped {
-                rows_out.push(r?);
-            }
-        } else {
-            // 1-2 character Chinese / short token fallback using time-bounded LIKE scan
-            let like_pat = format!("%{}%", escape_like(trimmed));
-            let app_like = app_pat.map(|p| format!("%{}%", p));
-            let mut stmt = self.conn.prepare(
-                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                        context_anchor, content, token_estimate, started_at, ended_at
-                 FROM sessions
-                 WHERE ended_at >= ?1
-                   AND (?2 IS NULL OR lower(app_name) LIKE ?2 OR lower(app_bundle_id) LIKE ?2)
-                   AND (
-                       content LIKE ?3 ESCAPE '\\'
-                       OR COALESCE(window_title, '') LIKE ?3 ESCAPE '\\'
-                       OR COALESCE(url, '') LIKE ?3 ESCAPE '\\'
-                   )
-                 ORDER BY started_at DESC
-                 LIMIT ?4",
-            )?;
-            let mapped =
-                stmt.query_map(params![since_val, app_like, like_pat, cap_limit], map_session_row)?;
-            for r in mapped {
-                rows_out.push(r?);
-            }
-        }
-
-        let hits = rows_out
-            .into_iter()
-            .map(|s| {
-                let snippet = extract_snippet(&s.content, trimmed, snippet_chars);
-                SearchHit {
-                    session_id: s.id,
-                    source_type: s.source_type,
-                    app_bundle_id: s.app_bundle_id,
-                    app_name: s.app_name,
-                    window_title: s.window_title,
-                    url: s.url,
-                    context_anchor: s.context_anchor,
-                    snippet,
-                    token_estimate: s.token_estimate,
-                    started_at: s.started_at,
-                    ended_at: s.ended_at,
-                }
-            })
-            .collect();
-
-        Ok(hits)
+        decompress_ocr_boxes(&blob)
     }
 
     pub fn read_session_detail(&self, session_id: i64) -> Result<Option<SessionDetail>> {
@@ -482,7 +518,7 @@ impl CapyDb {
             "SELECT id, video_chunk_path, frame_offset_ms, ocr_boxes_zstd IS NOT NULL, captured_at
              FROM frames
              WHERE session_id = ?1
-             ORDER BY captured_at ASC",
+             ORDER BY captured_at ASC, id ASC",
         )?;
         let frames_iter = frame_stmt.query_map(params![session_id], |r| {
             Ok(FrameMeta {
@@ -498,23 +534,18 @@ impl CapyDb {
             frames.push(f?);
         }
 
-        let mut audio_stmt = self.conn.prepare(
-            "SELECT audio_file_path FROM audio_chunks WHERE session_id = ?1 ORDER BY recorded_at ASC",
-        )?;
-        let audio_iter = audio_stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
-        let mut audio_files = Vec::new();
-        for a in audio_iter {
-            audio_files.push(a?);
-        }
-
-        Ok(Some(SessionDetail {
-            session,
-            frames,
-            audio_files,
-        }))
+        Ok(Some(SessionDetail { session, frames }))
     }
 
     pub fn get_timeline_overview(&self, date_str: &str) -> Result<TimelineOverview> {
+        self.timeline(date_str, true)
+    }
+
+    pub(crate) fn timeline(
+        &self,
+        date_str: &str,
+        merge_adjacent: bool,
+    ) -> Result<TimelineOverview> {
         let parsed_date = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d")
             .with_context(|| format!("Invalid date '{}' (expected YYYY-MM-DD)", date_str))?;
 
@@ -536,10 +567,10 @@ impl CapyDb {
 
         let mut stmt = self.conn.prepare(
             "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                    context_anchor, content, token_estimate, started_at, ended_at
+                    context_anchor, '' AS content, token_estimate, started_at, ended_at
              FROM sessions
              WHERE ended_at >= ?1 AND started_at < ?2
-             ORDER BY started_at ASC",
+             ORDER BY started_at ASC, id ASC",
         )?;
         let rows = stmt.query_map(params![day_start, day_end], map_session_row)?;
 
@@ -561,7 +592,8 @@ impl CapyDb {
             total_tokens += s.token_estimate;
 
             let can_merge = if let Some(last) = items.last() {
-                last.app_name == s.app_name
+                merge_adjacent
+                    && last.app_name == s.app_name
                     && last.window_title == s.window_title
                     && last.source_type == s.source_type
                     && (clamped_start - last.end_ts) <= 120
@@ -606,322 +638,18 @@ impl CapyDb {
         })
     }
 
-    /// Context Resume: locate the last active tail sessions for `topic` within `lookback_days`,
-    /// then laterally stitch cross-app companion sessions (web pages, chat confirmations, audio transcripts)
-    /// within `+- window_minutes`.
-    pub fn resume_context(
-        &self,
-        topic: &str,
-        lookback_days: u32,
-        window_minutes: u32,
-        now_ts: i64,
-    ) -> Result<ResumeBundle> {
-        let trimmed = topic.trim();
-        if trimmed.is_empty() {
-            return Ok(ResumeBundle {
-                topic: String::new(),
-                found: false,
-                anchor_window_start: None,
-                anchor_window_end: None,
-                primary_sessions: Vec::new(),
-                companion_sessions: Vec::new(),
-                key_urls: Vec::new(),
-                involved_apps: Vec::new(),
-                context_anchors: Vec::new(),
-            });
-        }
-
-        let since_ts = now_ts - (lookback_days.max(1) as i64) * 86_400;
-        let like_pat = format!("%{}%", escape_like(trimmed));
-
-        // Match across context_anchor, derived topic title, window_title, url, and content
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT s.id, s.source_type, s.app_bundle_id, s.app_name, s.window_title, s.url,
-                    s.context_anchor, s.content, s.token_estimate, s.started_at, s.ended_at
-             FROM sessions s
-             LEFT JOIN session_topics st ON st.session_id = s.id
-             LEFT JOIN topics t ON t.id = st.topic_id
-             WHERE s.ended_at >= ?1
-               AND (
-                   COALESCE(s.context_anchor, '') LIKE ?2 ESCAPE '\\'
-                   OR COALESCE(t.title, '') LIKE ?2 ESCAPE '\\'
-                   OR COALESCE(s.window_title, '') LIKE ?2 ESCAPE '\\'
-                   OR COALESCE(s.url, '') LIKE ?2 ESCAPE '\\'
-                   OR s.content LIKE ?2 ESCAPE '\\'
-               )
-             ORDER BY s.ended_at DESC
-             LIMIT 5",
-        )?;
-
-        let matched_iter = stmt.query_map(params![since_ts, like_pat], map_session_row)?;
-        let mut candidates = Vec::new();
-        for m in matched_iter {
-            candidates.push(m?);
-        }
-
-        if candidates.is_empty() {
-            return Ok(ResumeBundle {
-                topic: trimmed.to_string(),
-                found: false,
-                anchor_window_start: None,
-                anchor_window_end: None,
-                primary_sessions: Vec::new(),
-                companion_sessions: Vec::new(),
-                key_urls: Vec::new(),
-                involved_apps: Vec::new(),
-                context_anchors: Vec::new(),
-            });
-        }
-
-        // Take the latest session, plus the immediately preceding matching session if within 30 minutes
-        let latest = candidates.remove(0);
-        let mut primary = vec![latest.clone()];
-        if let Some(second) = candidates.into_iter().next() {
-            if (latest.started_at - second.ended_at).abs() <= 1800 {
-                primary.push(second);
-            }
-        }
-        primary.sort_by_key(|s| s.started_at);
-
-        let anchor_start = primary.first().unwrap().started_at;
-        let anchor_end = primary.last().unwrap().ended_at;
-        let margin_secs = (window_minutes as i64) * 60;
-        let win_start = anchor_start - margin_secs;
-        let win_end = anchor_end + margin_secs;
-
-        let primary_ids: BTreeSet<i64> = primary.iter().map(|s| s.id).collect();
-
-        // Fetch lateral companion sessions across all apps within [win_start, win_end]
-        let mut comp_stmt = self.conn.prepare(
-            "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                    context_anchor, content, token_estimate, started_at, ended_at
-             FROM sessions
-             WHERE ended_at >= ?1 AND started_at <= ?2
-             ORDER BY started_at ASC
-             LIMIT 25",
-        )?;
-        let comp_rows = comp_stmt.query_map(params![win_start, win_end], map_session_row)?;
-
-        let mut key_urls_set = BTreeSet::new();
-        let mut apps_set = BTreeSet::new();
-        let mut anchors_set = BTreeSet::new();
-
-        for p in &primary {
-            apps_set.insert(p.app_name.clone());
-            if let Some(u) = p.url.as_ref().filter(|u| !u.is_empty()) {
-                key_urls_set.insert(u.clone());
-            }
-            if let Some(a) = p.context_anchor.as_ref().filter(|a| !a.is_empty()) {
-                anchors_set.insert(a.clone());
-            }
-        }
-
-        let mut companion_sessions = Vec::new();
-        for r in comp_rows {
-            let s = r?;
-            apps_set.insert(s.app_name.clone());
-            if let Some(u) = s.url.as_ref().filter(|u| !u.is_empty()) {
-                key_urls_set.insert(u.clone());
-            }
-            if let Some(a) = s.context_anchor.as_ref().filter(|a| !a.is_empty()) {
-                anchors_set.insert(a.clone());
-            }
-            if primary_ids.contains(&s.id) {
-                continue;
-            }
-            let excerpt = extract_tail_chars(&s.content, 260);
-            companion_sessions.push(CompanionExcerpt {
-                session_id: s.id,
-                source_type: s.source_type,
-                app_name: s.app_name,
-                window_title: s.window_title,
-                url: s.url,
-                started_at: s.started_at,
-                ended_at: s.ended_at,
-                excerpt,
-            });
-        }
-
-        // Trim primary content tails if huge so MCP stays token-disciplined (~3k max)
-        for p in &mut primary {
-            if p.content.chars().count() > 2400 {
-                p.content = format!("...(前略)...\n{}", extract_tail_chars(&p.content, 2400));
-            }
-        }
-
-        Ok(ResumeBundle {
-            topic: trimmed.to_string(),
-            found: true,
-            anchor_window_start: Some(win_start),
-            anchor_window_end: Some(win_end),
-            primary_sessions: primary,
-            companion_sessions,
-            key_urls: key_urls_set.into_iter().collect(),
-            involved_apps: apps_set.into_iter().collect(),
-            context_anchors: anchors_set.into_iter().collect(),
-        })
-    }
-
-    /// 7-day dashcam loop wipe: physically deletes frame snapshots, zstd OCR coordinates,
-    /// and raw audio files older than `retention_days`, leaving permanent `sessions` text untouched.
-    pub fn purge_expired_media(&mut self, retention_days: u32, now_ts: i64) -> Result<PurgeReport> {
-        let cutoff_ts = if retention_days == 0 {
-            i64::MAX
-        } else {
-            now_ts - (retention_days as i64) * 86_400
-        };
-
-        let mut frame_paths: Vec<String> = Vec::new();
-        {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT DISTINCT video_chunk_path FROM frames WHERE captured_at < ?1")?;
-            let rows = stmt.query_map(params![cutoff_ts], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                frame_paths.push(r?);
-            }
-        }
-
-        let mut audio_paths: Vec<String> = Vec::new();
-        {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT DISTINCT audio_file_path FROM audio_chunks WHERE recorded_at < ?1")?;
-            let rows = stmt.query_map(params![cutoff_ts], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                audio_paths.push(r?);
-            }
-        }
-
-        let deleted_frame_rows = self
-            .conn
-            .execute("DELETE FROM frames WHERE captured_at < ?1", params![cutoff_ts])?;
-        let deleted_audio_rows = self.conn.execute(
-            "DELETE FROM audio_chunks WHERE recorded_at < ?1",
-            params![cutoff_ts],
-        )?;
-
-        let mut deleted_frame_files = 0;
-        for p in frame_paths {
-            let path = Path::new(&p);
-            if path.exists() && fs::remove_file(path).is_ok() {
-                deleted_frame_files += 1;
-                if let Some(parent) = path.parent() {
-                    let _ = fs::remove_dir(parent); // Removes date dir only if empty
-                }
-            }
-        }
-
-        let mut deleted_audio_files = 0;
-        for p in audio_paths {
-            let path = Path::new(&p);
-            if path.exists() && fs::remove_file(path).is_ok() {
-                deleted_audio_files += 1;
-                if let Some(parent) = path.parent() {
-                    let _ = fs::remove_dir(parent);
-                }
-            }
-        }
-
-        if deleted_frame_rows > 0 || deleted_audio_rows > 0 {
-            let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
-        }
-
-        Ok(PurgeReport {
-            deleted_frame_rows,
-            deleted_frame_files,
-            deleted_audio_rows,
-            deleted_audio_files,
-        })
-    }
-
-    /// `capy burn`: Immediately wipe both permanent text sessions and short-term visual/audio files
-    /// recorded at or after `since_ts`.
-    pub fn burn_since(&mut self, since_ts: i64) -> Result<BurnReport> {
-        let mut frame_paths: Vec<String> = Vec::new();
-        {
-            let mut stmt = self.conn.prepare(
-                "SELECT DISTINCT video_chunk_path FROM frames
-                 WHERE captured_at >= ?1
-                    OR session_id IN (SELECT id FROM sessions WHERE ended_at >= ?1)",
-            )?;
-            let rows = stmt.query_map(params![since_ts], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                frame_paths.push(r?);
-            }
-        }
-
-        let mut audio_paths: Vec<String> = Vec::new();
-        {
-            let mut stmt = self.conn.prepare(
-                "SELECT DISTINCT audio_file_path FROM audio_chunks
-                 WHERE recorded_at >= ?1
-                    OR session_id IN (SELECT id FROM sessions WHERE ended_at >= ?1)",
-            )?;
-            let rows = stmt.query_map(params![since_ts], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                audio_paths.push(r?);
-            }
-        }
-
-        let tx = self.conn.transaction()?;
-        let deleted_frame_rows = tx.execute(
-            "DELETE FROM frames
-             WHERE captured_at >= ?1
-                OR session_id IN (SELECT id FROM sessions WHERE ended_at >= ?1)",
-            params![since_ts],
-        )?;
-        let deleted_audio_rows = tx.execute(
-            "DELETE FROM audio_chunks
-             WHERE recorded_at >= ?1
-                OR session_id IN (SELECT id FROM sessions WHERE ended_at >= ?1)",
-            params![since_ts],
-        )?;
-        let deleted_sessions = tx.execute(
-            "DELETE FROM sessions WHERE ended_at >= ?1",
-            params![since_ts],
-        )?;
-        tx.commit()?;
-
-        // Flush WAL so burned content does not linger in -wal file on disk
-        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-
-        let mut deleted_frame_files = 0;
-        for p in frame_paths {
-            let path = Path::new(&p);
-            if path.exists() && fs::remove_file(path).is_ok() {
-                deleted_frame_files += 1;
-                if let Some(parent) = path.parent() {
-                    let _ = fs::remove_dir(parent);
-                }
-            }
-        }
-
-        let mut deleted_audio_files = 0;
-        for p in audio_paths {
-            let path = Path::new(&p);
-            if path.exists() && fs::remove_file(path).is_ok() {
-                deleted_audio_files += 1;
-                if let Some(parent) = path.parent() {
-                    let _ = fs::remove_dir(parent);
-                }
-            }
-        }
-
-        Ok(BurnReport {
-            deleted_sessions,
-            deleted_frame_rows,
-            deleted_frame_files,
-            deleted_audio_rows,
-            deleted_audio_files,
-        })
-    }
-
     pub fn checkpoint_wal_passive(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
     }
 
-    pub fn get_stats(&self, today_start_ts: i64, chunks_dir: &Path, audio_dir: &Path) -> Result<DbStats> {
+    pub fn session_range(&self) -> Result<Option<(String, String)>> {
+        Ok(self.conn.query_row(
+            "SELECT datetime(min(started_at),'unixepoch','localtime'), datetime(max(ended_at),'unixepoch','localtime')
+             FROM sessions HAVING count(*) > 0", [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?)
+    }
+
+    pub fn get_stats(&self, today_start_ts: i64, chunks_dir: &Path) -> Result<DbStats> {
         let total_sessions: i64 =
             self.conn
                 .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))?;
@@ -932,26 +660,102 @@ impl CapyDb {
             params![today_start_ts],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let active_frames: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM frames", [], |r| r.get(0))?;
-        let active_audio_chunks: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM audio_chunks", [], |r| r.get(0))?;
+        let active_frames: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM frames", [], |r| r.get(0))?;
 
         let db_size_bytes = fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
-        let media_cache_bytes = dir_size_bytes(chunks_dir) + dir_size_bytes(audio_dir);
+        let db_wal_bytes = sqlite_sidecar_bytes(&self.db_path);
+        let visual_cache_bytes = dir_size_bytes(chunks_dir);
+        let today_folder = Local
+            .timestamp_opt(today_start_ts, 0)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
+        let today_visual_cache_bytes = dir_size_bytes(&chunks_dir.join(today_folder));
+        let media_cache_bytes = visual_cache_bytes;
 
         Ok(DbStats {
             total_sessions,
             today_sessions,
             today_tokens,
             active_frames,
-            active_audio_chunks,
             db_size_bytes,
+            db_wal_bytes,
+            visual_cache_bytes,
+            today_visual_cache_bytes,
             media_cache_bytes,
         })
     }
+}
+
+mod schema;
+pub use schema::{enforce_db_file_perms, is_plaintext_sqlite_file};
+mod search;
+use search::collect_expanded_synonyms;
+pub use search::{decompose_query_terms, extract_snippet};
+pub mod archive;
+mod cleanup;
+mod export;
+mod handoff;
+mod images;
+mod media;
+mod preview;
+mod restore;
+mod resume;
+mod search_index;
+#[cfg(test)]
+mod search_index_tests;
+mod shuttle;
+pub(crate) use preview::pane_header;
+pub use preview::PanePreview;
+
+fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cleaned.trim_matches('.').to_string()
+}
+
+fn private_directory(path: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    anyhow::ensure!(
+        !path.is_symlink(),
+        "Refusing symlink directory {}",
+        path.display()
+    );
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    Ok(())
+}
+
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut file = create_private(path)
+        .with_context(|| format!("Cannot create {} (use a new destination)", path.display()))?;
+    if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        let _ = fs::remove_file(path);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 pub fn compress_ocr_boxes(boxes: &[OcrBox]) -> Result<Vec<u8>> {
@@ -961,7 +765,16 @@ pub fn compress_ocr_boxes(boxes: &[OcrBox]) -> Result<Vec<u8>> {
 }
 
 pub fn decompress_ocr_boxes(blob: &[u8]) -> Result<Vec<OcrBox>> {
-    let raw = zstd::decode_all(blob)?;
+    let decoder = zstd::stream::Decoder::new(blob)?;
+    let mut limited = decoder.take((MAX_OCR_DECOMPRESS_BYTES + 1) as u64);
+    let mut raw = Vec::new();
+    limited.read_to_end(&mut raw)?;
+    if raw.len() > MAX_OCR_DECOMPRESS_BYTES {
+        return Err(anyhow!(
+            "Decompressed OCR boxes payload exceeds {} bytes safety limit",
+            MAX_OCR_DECOMPRESS_BYTES
+        ));
+    }
     let boxes: Vec<OcrBox> = serde_json::from_slice(&raw)?;
     Ok(boxes)
 }
@@ -993,39 +806,6 @@ fn escape_like(s: &str) -> String {
     out
 }
 
-pub fn extract_snippet(content: &str, query: &str, max_chars: usize) -> String {
-    let flat = content.replace('\n', " ");
-    let chars: Vec<char> = flat.chars().collect();
-    if chars.len() <= max_chars {
-        return flat;
-    }
-
-    if !query.is_empty() {
-        let lower_flat = flat.to_lowercase();
-        let lower_q = query.to_lowercase();
-        if let Some(byte_pos) = lower_flat.find(&lower_q) {
-            let match_char_idx = lower_flat[..byte_pos].chars().count();
-            let q_char_len = lower_q.chars().count();
-            let half = max_chars.saturating_sub(q_char_len) / 2;
-            let start = match_char_idx.saturating_sub(half);
-            let end = (start + max_chars).min(chars.len());
-            let start_adj = end.saturating_sub(max_chars);
-
-            let mut snippet: String = chars[start_adj..end].iter().collect();
-            if start_adj > 0 {
-                snippet = format!("...{}", snippet);
-            }
-            if end < chars.len() {
-                snippet.push_str("...");
-            }
-            return snippet;
-        }
-    }
-
-    let head: String = chars[..max_chars].iter().collect();
-    format!("{}...", head)
-}
-
 fn extract_tail_chars(content: &str, max_chars: usize) -> String {
     let chars: Vec<char> = content.chars().collect();
     if chars.len() <= max_chars {
@@ -1043,14 +823,33 @@ fn format_local_hm(ts: i64) -> String {
     }
 }
 
-fn dir_size_bytes(dir: &Path) -> u64 {
-    if !dir.exists() {
+fn sqlite_sidecar_bytes(db_path: &Path) -> u64 {
+    let mut base = db_path.as_os_str().to_os_string();
+    base.push("-wal");
+    let wal_bytes = fs::metadata(PathBuf::from(&base))
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut shm = db_path.as_os_str().to_os_string();
+    shm.push("-shm");
+    let shm_bytes = fs::metadata(PathBuf::from(&shm))
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    wal_bytes + shm_bytes
+}
+
+pub fn dir_size_bytes(dir: &Path) -> u64 {
+    if dir.is_symlink() || !dir.exists() {
         return 0;
     }
     let mut total = 0_u64;
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
+            if p.is_symlink() {
+                continue;
+            }
             if p.is_dir() {
                 total += dir_size_bytes(&p);
             } else if let Ok(meta) = entry.metadata() {

@@ -1,67 +1,120 @@
 import SwiftUI
 
+// The background is independent of the playhead. Repaint only after a
+// reload/filter or resize, with at most one tiny session per pixel column.
+private struct RibbonBackground: View, Equatable {
+    let revision: Int
+    let count: Int
+    let segments: [RibbonSegment]
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = TimelineScale(count: count, width: size.width)
+            // Dark tracks absorb more of the color behind translucent segments.
+            let opacity = context.environment.colorScheme == .dark ? 0.90 : 0.80
+            var lastColumn = -1
+            for segment in segments {
+                let x = scale.edge(segment.points.lowerBound)
+                let right = scale.edge(segment.points.upperBound)
+                if Int(x) == lastColumn && right - x < 1 { continue }
+                lastColumn = Int(x)
+                let w = right - x
+                let rect = CGRect(x: x, y: (size.height - 16) / 2,
+                                  width: max(1, w - min(1.5, w / 6)), height: 16)
+                context.fill(Path(roundedRect: rect, cornerRadius: min(4, w / 4)),
+                             with: .color(segment.color.opacity(opacity)))
+            }
+        }
+    }
+}
+
 struct TimelineRibbonView: View {
     @ObservedObject var store: ShuttleStore
+    @State private var isHoveringTrack: Bool = false
 
     var body: some View {
         VStack(spacing: 6) {
-            // Sleek Single-Bar 120fps Time Shuttle Ribbon
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
                 let count = store.shuttlePoints.count
-                let progress: CGFloat = count > 1
-                    ? CGFloat(store.currentPointIndex) / CGFloat(count - 1)
-                    : (count == 1 ? 1.0 : 0.0)
-                let needleX = max(4, min(width - 4, progress * width))
+                let scale = TimelineScale(count: count, width: width)
+                let needleX = scale.center(store.currentPointIndex)
 
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.primary.opacity(0.055))
+                    RoundedRectangle(cornerRadius: 9)
+                        .fill(Color.primary.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(
+                                    (store.isScrubbing || isHoveringTrack)
+                                        ? RibbonPalette.accent.opacity(0.45)
+                                        : Color.primary.opacity(0.12),
+                                    lineWidth: 1
+                                )
+                        )
+
+                    // Subtle played-progress highlight up to playhead
+                    if count > 0 {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(RibbonPalette.accent.opacity(0.07))
+                            .frame(width: max(0, needleX))
+                            .allowsHitTesting(false)
+                    }
 
                     if count > 0 {
-                        Canvas { context, size in
-                            let usableW = max(1, size.width - 8)
-                            var cursorX: CGFloat = 4
-                            let activeSessionId = store.currentSession?.id
-
-                            for sess in store.filteredSessions {
-                                let pts = max(1, sess.frames.count)
-                                let segW = max(2.5, (CGFloat(pts) / CGFloat(count)) * usableW - 1.5)
-                                let isActive = (sess.id == activeSessionId)
-                                let h: CGFloat = isActive ? 22 : 14
-                                let y = (size.height - h) / 2
-                                let rect = CGRect(x: cursorX, y: y, width: segW, height: h)
-                                let path = Path(roundedRect: rect, cornerRadius: 3.5)
-                                let baseColor = appBrandColor(for: sess.appName)
-
-                                context.fill(path, with: .color(baseColor.opacity(isActive ? 0.95 : 0.45)))
-                                cursorX += segW + 1.5
-                            }
+                        RibbonBackground(revision: store.timelineRevision, count: count, segments: store.segments)
+                            .equatable()
+                            .allowsHitTesting(false)
+                        if let point = store.currentPoint {
+                            let segment = store.segments[point.sessionIndex]
+                            let x = scale.edge(segment.points.lowerBound)
+                            let w = scale.edge(segment.points.upperBound) - x
+                            RoundedRectangle(cornerRadius: min(4, w / 4))
+                                .fill(segment.color)
+                                .frame(width: max(1, w - min(1.5, w / 6)), height: 26)
+                                .offset(x: x)
+                                .allowsHitTesting(false)
                         }
-                        .allowsHitTesting(false)
                     } else {
-                        Text("暂无记录")
+                        Text("No records")
                             .font(.system(size: 11))
-                            .foregroundColor(.secondary.opacity(0.6))
+                            .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity)
                     }
 
-                    // Razor-clean Playhead Needle + Floating Time Tooltip while scrubbing
+                    // Prominent Playhead Needle + Accent Grabber Knob + Floating Time Tooltip
                     if count > 0 {
                         ZStack {
                             Capsule()
                                 .fill(Color.white)
-                                .frame(width: 3, height: 32)
-                                .shadow(color: .black.opacity(0.35), radius: 3)
+                                .frame(width: 3.5, height: 36)
+                                .shadow(color: .black.opacity(0.45), radius: 3)
+
+                            Circle()
+                                .fill(RibbonPalette.accent)
+                                .frame(width: store.isScrubbing || isHoveringTrack ? 13 : 11, height: store.isScrubbing || isHoveringTrack ? 13 : 11)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white, lineWidth: 2)
+                                )
+                                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                                .offset(y: -15)
 
                             if store.isScrubbing, let pt = store.currentPoint {
                                 Text("\(formatTimeHMS(pt.timestamp)) · \(pt.session.appName)")
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
                                     .background(.ultraThickMaterial)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .strokeBorder(RibbonPalette.accent.opacity(0.5), lineWidth: 1)
+                                    )
                                     .cornerRadius(8)
-                                    .offset(y: -26)
+                                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                                    .offset(x: min(width - 96, max(96, needleX)) - needleX, y: -34)
                                     .fixedSize()
                             }
                         }
@@ -70,79 +123,66 @@ struct TimelineRibbonView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .onHover { inside in
+                    isHoveringTrack = inside
+                }
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in
                             store.beginScrubbing()
                             guard count > 0 else { return }
-                            let ratio = max(0.0, min(1.0, val.location.x / width))
-                            let idx = Int(round(ratio * CGFloat(max(0, count - 1))))
-                            store.setCurrentIndex(idx, hapticOnSessionChange: true)
+                            store.setCurrentIndex(scale.index(at: val.location.x))
                         }
-                        .onEnded { _ in
+                        .onEnded { val in
+                            store.setCurrentIndex(scale.index(at: val.location.x))
                             store.endScrubbing()
                         }
                 )
             }
-            .frame(height: 34)
+            .frame(height: 40)
 
-            // Whisper-quiet time + active context footer
+            // Clean time-range bounds + live playback status badge
             HStack(spacing: 10) {
                 if let first = store.shuttlePoints.first {
                     Text(formatTimeHM(first.timestamp))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.65))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
                 }
 
                 Spacer()
 
-                HStack(spacing: 10) {
-                    Button(action: { store.stepFrame(delta: -1) }) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.secondary)
+                if store.isPlaying {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(RibbonPalette.accent)
+                            .frame(width: 6, height: 6)
+                        Text("Playing · \(store.playbackSpeedLabel)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(RibbonPalette.accent)
                     }
-                    .buttonStyle(.plain)
-
-                    Button(action: { store.togglePlayback() }) {
-                        Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(.primary.opacity(0.85))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button(action: { store.stepFrame(delta: 1) }) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-
-                    if let pt = store.currentPoint {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(appBrandColor(for: pt.session.appName))
-                                .frame(width: 6, height: 6)
-                            Text(formatTimeHMS(pt.timestamp))
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            Text(pt.session.appName)
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.leading, 4)
-                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(RibbonPalette.accent.opacity(0.10)))
+                } else if store.isScrubbing, let pt = store.currentPoint {
+                    Text("Scrubbing · \(formatTimeHMS(pt.timestamp))")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(RibbonPalette.accent)
+                } else if !store.shuttlePoints.isEmpty {
+                    Text("Drag timeline or press Space to play")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
                 }
 
                 Spacer()
 
                 if let last = store.shuttlePoints.last {
                     Text(formatTimeHM(last.timestamp))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.65))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
                 }
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
     }
 }

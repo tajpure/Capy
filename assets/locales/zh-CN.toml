@@ -1,0 +1,39 @@
+# Built-in Simplified Chinese (zh-CN) locale rules for Capy.
+# Drop additional `*.toml` files into `~/.config/capy/locales/` to dynamically extend
+# privacy rules, context anchor classifiers, and search synonym groups without recompiling.
+
+deny_apps = [
+  "密码",
+  "钥匙串访问",
+]
+
+deny_window_titles = [
+  "*钥匙串*",
+  "*无痕*",
+  "*隐私浏览*",
+]
+
+meeting_apps = [
+  "腾讯会议",
+]
+
+im_apps = [
+  "微信",
+  "钉钉",
+  "飞书",
+]
+
+synonym_groups = [
+  ["超时", "timeout", "504", "deadline", "慢查询"],
+  ["报错", "异常", "崩溃", "error", "exception", "panic", "crash", "500", "bug", "失败"],
+  ["报价", "价格", "费用", "预算", "pricing", "quote", "cost", "budget"],
+  ["合同", "签约", "协议", "contract", "agreement"],
+  ["排期", "进度", "截止", "schedule", "timeline", "deadline", "milestone", "里程碑", "上线"],
+  ["重构", "改造", "架构", "迁移", "refactor", "architecture", "migration"],
+  ["网关", "gateway", "nginx", "envoy", "proxy", "熔断"],
+  ["需求", "变更", "评审", "requirement", "spec", "prd", "review", "feature"],
+  ["会议", "纪要", "对齐", "meeting", "sync", "notes"],
+  ["性能", "卡顿", "内存", "泄漏", "延迟", "latency", "oom", "memory", "profile", "leak"],
+  ["导出", "export", "pdf", "报表", "report"],
+  ["水印", "watermark"],
+]

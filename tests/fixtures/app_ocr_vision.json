@@ -1,0 +1,74 @@
+[
+  {"app": "Claude", "url": null, "dark": false, "expected": "ocr-project:aurora", "boxes": [
+    {"y": 0.038755, "confidence": 0.5, "x": 0.011504, "text": "Search", "w": 0.061295, "h": 0.027142},
+    {"text": "Other", "h": 0.028256, "x": 0.011628, "y": 0.176744, "confidence": 0.5, "w": 0.053779},
+    {"w": 0.05237, "x": 0.010152, "y": 0.278954, "h": 0.025814, "confidence": 0.5, "text": "Notes"},
+    {"h": 0.030442, "w": 0.15407, "confidence": 0.5, "text": "Project: aurora", "x": 0.322674, "y": 0.037},
+    {"h": 0.028, "confidence": 0.5, "y": 0.379, "w": 0.184593, "x": 0.34157, "text": "Verify shipping.js"}
+  ]},
+  {"app": "Cursor", "url": null, "dark": false, "expected": "ocr-project:aurora", "boxes": [
+    {"x": 0.011545, "w": 0.061213, "text": "Search", "h": 0.026617, "y": 0.039017, "confidence": 0.5},
+    {"confidence": 0.5, "text": "main.rs - aurora - Cursor", "h": 0.027907, "w": 0.255814, "x": 0.280523, "y": 0.039535},
+    {"h": 0.028962, "y": 0.176217, "x": 0.011523, "text": "Other", "confidence": 0.5, "w": 0.053989},
+    {"y": 0.278977, "text": "Notes", "x": 0.010157, "w": 0.052361, "h": 0.025768, "confidence": 0.5},
+    {"x": 0.34157, "text": "Verify shipping.js", "h": 0.030302, "confidence": 0.5, "w": 0.184593, "y": 0.379}
+  ]},
+  {"app": "Terminal", "url": null, "dark": false, "expected": "app:Terminal", "boxes": [
+    {"text": "Search", "x": 0.011528, "w": 0.061246, "y": 0.038911, "confidence": 0.5, "h": 0.026828},
+    {"x": 0.011597, "confidence": 0.5, "y": 0.178909, "w": 0.052387, "h": 0.025903, "text": "Other"},
+    {"h": 0.026, "x": 0.010174, "w": 0.052326, "y": 0.279, "confidence": 1, "text": "Notes"},
+    {"w": 0.184593, "y": 0.379, "text": "Verify shipping.js", "h": 0.028, "x": 0.34157, "confidence": 0.5},
+    {"text": "~/work/aurora a npm test", "w": 0.24564, "h": 0.030256, "confidence": 0.5, "x": 0.020349, "y": 0.776744}
+  ]},
+  {"app": "Safari", "url": "https://chatgpt.com/c/42", "dark": false, "expected": "ocr-project:aurora", "boxes": [
+    {"confidence": 0.5, "x": 0.011498, "y": 0.038694, "w": 0.06276, "h": 0.027262, "text": "Search"},
+    {"x": 0.011557, "text": "Other", "y": 0.176392, "w": 0.05392, "h": 0.028612, "confidence": 0.5},
+    {"y": 0.276649, "confidence": 1, "text": "Notes", "w": 0.053818, "h": 0.028098, "x": 0.010155},
+    {"w": 0.174419, "x": 0.260174, "h": 0.028116, "text": "Workspace: aurora", "y": 0.134884, "confidence": 0.5},
+    {"w": 0.184593, "text": "Verify shipping.js", "x": 0.34157, "confidence": 0.5, "y": 0.379, "h": 0.030302}
+  ]},
+  {"app": "Slack", "url": null, "dark": false, "expected": "chat:Slack:#aurora", "boxes": [
+    {"text": "Search", "w": 0.061082, "h": 0.025799, "confidence": 1, "x": 0.01161, "y": 0.039426},
+    {"w": 0.052387, "y": 0.178909, "h": 0.025903, "confidence": 0.5, "text": "Other", "x": 0.011597},
+    {"w": 0.052326, "text": "Notes", "h": 0.026, "confidence": 1, "x": 0.010174, "y": 0.279},
+    {"h": 0.025581, "confidence": 1, "w": 0.072674, "x": 0.34157, "y": 0.039535, "text": "#aurora"},
+    {"h": 0.028, "x": 0.34157, "text": "Verify shipping.js", "y": 0.379, "confidence": 0.5, "w": 0.184593}
+  ]},
+  {"app": "Claude", "url": null, "dark": true, "expected": "ocr-project:aurora", "boxes": [
+    {"y": 0.039353, "confidence": 1, "w": 0.062558, "x": 0.011599, "text": "Search", "h": 0.025945},
+    {"h": 0.027196, "y": 0.178262, "x": 0.010029, "text": "Other", "w": 0.05407, "confidence": 0.5},
+    {"confidence": 1, "text": "Notes", "x": 0.010129, "w": 0.05387, "y": 0.278822, "h": 0.026077},
+    {"w": 0.084412, "y": 0.039103, "h": 0.028771, "x": 0.322619, "text": "Project：", "confidence": 0.5},
+    {"y": 0.044, "text": "aurora", "w": 0.074128, "h": 0.021116, "x": 0.40407, "confidence": 1},
+    {"x": 0.343023, "text": "Verify shipping.js", "h": 0.030302, "confidence": 0.5, "y": 0.379, "w": 0.18314}
+  ]},
+  {"app": "Cursor", "url": null, "dark": true, "expected": "ocr-project:aurora", "boxes": [
+    {"y": 0.039353, "w": 0.062558, "x": 0.011599, "confidence": 1, "text": "Search", "h": 0.025945},
+    {"x": 0.280523, "w": 0.255814, "h": 0.030465, "confidence": 0.5, "text": "main.rs- aurora - Cursor", "y": 0.039535},
+    {"x": 0.011521, "w": 0.05254, "confidence": 0.5, "y": 0.178496, "text": "Other", "h": 0.026729},
+    {"x": 0.010129, "h": 0.026077, "confidence": 1, "w": 0.05387, "text": "Notes", "y": 0.278822},
+    {"x": 0.343023, "confidence": 0.5, "y": 0.379, "text": "Verify shipping.js", "w": 0.18314, "h": 0.030302}
+  ]},
+  {"app": "Terminal", "url": null, "dark": true, "expected": "ocr-project:aurora", "boxes": [
+    {"text": "Search", "h": 0.024832, "confidence": 0.5, "x": 0.011517, "y": 0.038747, "w": 0.062722},
+    {"x": 0.010029, "h": 0.027196, "confidence": 0.5, "text": "Other", "y": 0.178262, "w": 0.05407},
+    {"text": "Notes", "x": 0.010115, "y": 0.278745, "w": 0.053898, "h": 0.026231, "confidence": 1},
+    {"w": 0.184593, "h": 0.030302, "confidence": 0.5, "text": "Verify shipping.js", "y": 0.379, "x": 0.34157},
+    {"text": "~/work/aurora % npm test", "y": 0.774, "w": 0.24564, "h": 0.033, "x": 0.020349, "confidence": 0.5}
+  ]},
+  {"app": "Safari", "url": "https://chatgpt.com/c/42", "dark": true, "expected": "domain:chatgpt.com", "boxes": [
+    {"confidence": 1, "text": "Search", "x": 0.011598, "y": 0.039349, "w": 0.062559, "h": 0.025953},
+    {"y": 0.178496, "h": 0.026729, "text": "Other", "x": 0.011521, "confidence": 0.5, "w": 0.05254},
+    {"h": 0.026231, "y": 0.278745, "confidence": 1, "w": 0.053898, "text": "Notes", "x": 0.010115},
+    {"x": 0.260158, "w": 0.104684, "h": 0.028229, "y": 0.134723, "confidence": 1, "text": "Workspace："},
+    {"y": 0.139535, "w": 0.071221, "x": 0.363372, "confidence": 0.5, "text": "aurord", "h": 0.018605},
+    {"w": 0.184593, "x": 0.34157, "h": 0.030302, "confidence": 0.5, "y": 0.379, "text": "Verify shipping.js"}
+  ]},
+  {"app": "Slack", "url": null, "dark": true, "expected": "chat:Slack:#aurora", "boxes": [
+    {"w": 0.0625, "h": 0.023465, "x": 0.011628, "text": "Search", "confidence": 1, "y": 0.039535},
+    {"h": 0.027267, "x": 0.010023, "w": 0.054083, "text": "Other", "confidence": 0.5, "y": 0.178227},
+    {"h": 0.026077, "x": 0.010129, "text": "Notes", "y": 0.278822, "w": 0.05387, "confidence": 1},
+    {"text": "#aurora", "x": 0.340036, "y": 0.03891, "h": 0.026832, "confidence": 1, "w": 0.075743},
+    {"h": 0.030302, "y": 0.379, "x": 0.34157, "text": "Verify shipping.js", "confidence": 0.5, "w": 0.184593}
+  ]}
+]

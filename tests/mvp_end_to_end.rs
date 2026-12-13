@@ -6,14 +6,14 @@ use capy::bridge::{
 use capy::config::{parse_duration_secs, CapyConfig, CapyPaths};
 use capy::daemon::{DaemonEngine, TickOutcome};
 use capy::db::{compress_ocr_boxes, decompress_ocr_boxes, CapyDb, NewFrame, NewSession};
-use capy::init::auto_configure_mcp_clients;
+use capy::init::{configure_mcp_clients, discover_mcp_clients};
 use capy::mcp::handle_jsonrpc_message;
 use capy::pipeline::{estimate_tokens, CleaningPipeline};
 use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -42,60 +42,67 @@ fn box_at(text: &str, x: f32, y: f32) -> OcrBox {
     }
 }
 
+fn mvp_fx() -> Value {
+    serde_json::from_str(include_str!("fixtures/mvp_cjk.json")).expect("valid mvp_cjk.json")
+}
+
 #[test]
 fn test_l2_l3_l4_cleaning_pipeline_and_short_cjk_handling() {
+    let fx = mvp_fx();
     let mut pipeline = CleaningPipeline::new();
     let base_ts = 1_765_450_000_i64;
 
     // Simulate 4 consecutive frames in WeChat:
-    // - Static UI chrome at identical grid positions: "微信" (0.05, 0.02), "文件传输助手" (0.08, 0.20)
-    // - Scrolling chat content with OCR punctuation jitter + distinct 2-char Chinese headers ("报价", "合同")
+    // - Static UI chrome at identical grid positions: sidebar headers at (0.05, 0.02) and (0.08, 0.20)
+    // - Scrolling chat content with OCR punctuation jitter + distinct 2-char CJK headers
     for i in 0..4 {
         let dynamic_line = match i {
-            0 => "客户确认 Q1 企业版年度报价为 128,000 元，下周二签约。",
-            1 => "客户确认 Q1 企业版年度报价为 128,000 元,下周二签约!", // Single punctuation OCR jitter (>0.85 trigram Jaccard)
-            2 => "报价",
-            _ => "合同",
+            0 => fx["l2_quote_line_a"].as_str().unwrap(),
+            1 => fx["l2_quote_line_b"].as_str().unwrap(), // Single punctuation OCR jitter (>0.85 trigram Jaccard)
+            2 => fx["short_term_quote"].as_str().unwrap(),
+            _ => fx["short_term_contract"].as_str().unwrap(),
         };
         let boxes = vec![
-            box_at("微信 TopBar 100%", 0.05, 0.01),
-            box_at("文件传输助手", 0.08, 0.20),
+            box_at(fx["static_topbar"].as_str().unwrap(), 0.05, 0.01),
+            box_at(fx["static_sidebar"].as_str().unwrap(), 0.08, 0.20),
             box_at(dynamic_line, 0.45, 0.35 + (i as f32 * 0.05)),
         ];
 
-        let flushed = pipeline.ingest_frame(
-            base_ts + i * 3,
-            "com.tencent.xinWeChat",
-            "WeChat",
-            Some("项目商务群"),
-            None,
-            Some("chat:WeChat:项目商务群"),
-            &boxes,
-            None,
+        let flushed = pipeline.ingest(capy::pipeline::Observation {
+            now_ts: base_ts + i * 3,
+            app_bundle_id: "com.tencent.xinWeChat",
+            app_name: "WeChat",
+            window_title: Some(fx["chat_group_title"].as_str().unwrap()),
+            url: None,
+            context_anchor: Some(fx["chat_group_anchor"].as_str().unwrap()),
+            raw_boxes: &boxes,
+            frame_record: None,
+            visible_text: None,
+        });
+        assert!(
+            flushed.is_empty(),
+            "Should stay in L4 buffer within 5m & <4000 chars"
         );
-        assert!(flushed.is_empty(), "Should stay in L4 buffer within 5m & <4000 chars");
     }
 
-    // Now simulate a 5th frame where static sidebar "文件传输助手" appears again alongside new message;
-    // L2 must strip "文件传输助手" (streak >= 3), while keeping the new message.
+    // Now simulate a 5th frame where static sidebar item appears again alongside a new message;
+    // L2 must strip the static sidebar item (streak >= 3), while keeping the new message.
     let mut temp_l2_check = pipeline
         .flush(base_ts + 15)
         .expect("Expected flushed WeChat session");
 
-    // Verify L3 deduplicated the jittered duplicate sentence while keeping both distinct 2-char titles "报价" & "合同"!
+    // Verify L3 deduplicated the jittered duplicate sentence while keeping both distinct 2-char CJK titles.
     let lines: Vec<&str> = temp_l2_check.session.content.lines().collect();
-    let quote_sentence_count = lines
-        .iter()
-        .filter(|l| l.contains("128,000"))
-        .count();
+    let quote_sentence_count = lines.iter().filter(|l| l.contains("128,000")).count();
     assert_eq!(
         quote_sentence_count, 1,
         "L3 trigram Jaccard must collapse OCR jitter duplicate: {:?}",
         lines
     );
     assert!(
-        lines.contains(&"报价") && lines.contains(&"合同"),
-        "L3 short-line rule must preserve distinct 2-char Chinese titles: {:?}",
+        lines.contains(&fx["short_term_quote"].as_str().unwrap())
+            && lines.contains(&fx["short_term_contract"].as_str().unwrap()),
+        "L3 short-line rule must preserve distinct 2-char CJK titles: {:?}",
         lines
     );
 
@@ -132,27 +139,37 @@ fn test_l2_l3_l4_cleaning_pipeline_and_short_cjk_handling() {
     assert_eq!(frame3_filtered[0].text, "Dynamic Body Line 3");
 
     // Verify L4 flushes automatically when switching URL / App or exceeding 5 minutes
-    let _ = pipeline.ingest_frame(
-        base_ts + 20,
-        "com.google.Chrome",
-        "Google Chrome",
-        Some("Capy Architecture"),
-        Some("https://github.com/capy-ai/capy"),
-        Some("url:github.com/capy-ai/capy"),
-        &[box_at("The dashcam for your Mac", 0.3, 0.3)],
-        None,
+    let _ = pipeline.ingest(capy::pipeline::Observation {
+        now_ts: base_ts + 20,
+        app_bundle_id: "com.google.Chrome",
+        app_name: "Google Chrome",
+        window_title: Some("Capy Architecture"),
+        url: Some("https://github.com/capy-ai/capy"),
+        context_anchor: Some("url:github.com/capy-ai/capy"),
+        raw_boxes: &[box_at(
+            "Local cross-window context sharing tool for macOS",
+            0.3,
+            0.3,
+        )],
+        frame_record: None,
+        visible_text: None,
+    });
+    let switched = pipeline.ingest(capy::pipeline::Observation {
+        now_ts: base_ts + 25,
+        app_bundle_id: "com.todesktop.230313mzl4w4u92",
+        app_name: "Cursor",
+        window_title: Some("pipeline.rs — capy"),
+        url: None,
+        context_anchor: Some("project:capy"),
+        raw_boxes: &[box_at("pub struct CleaningPipeline", 0.3, 0.4)],
+        frame_record: None,
+        visible_text: None,
+    });
+    assert_eq!(
+        switched.len(),
+        1,
+        "Switching app/URL must immediately flush previous L4 session"
     );
-    let switched = pipeline.ingest_frame(
-        base_ts + 25,
-        "com.todesktop.230313mzl4w4u92",
-        "Cursor",
-        Some("pipeline.rs — capy"),
-        None,
-        Some("project:capy"),
-        &[box_at("pub struct CleaningPipeline", 0.3, 0.4)],
-        None,
-    );
-    assert_eq!(switched.len(), 1, "Switching app/URL must immediately flush previous L4 session");
     assert_eq!(switched[0].session.app_name, "Google Chrome");
     temp_l2_check.session.content.clear();
 }
@@ -171,9 +188,10 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
     let eight_days_ago = now_ts - 8 * 86_400;
     let ten_mins_ago = now_ts - 600;
 
+    let fx = mvp_fx();
     // 1. Test zstd OCR bounding box compression roundtrip
     let sample_boxes = vec![
-        box_at("年度报价单 v2", 0.12, 0.25),
+        box_at(fx["ocr_quote_doc"].as_str().unwrap(), 0.12, 0.25),
         box_at("Total: $49 one-time", 0.12, 0.30),
     ];
     let zstd_blob = compress_ocr_boxes(&sample_boxes)?;
@@ -188,10 +206,10 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
             source_type: "screen".to_string(),
             app_bundle_id: "com.tencent.xinWeChat".to_string(),
             app_name: "WeChat".to_string(),
-            window_title: Some("供应商沟通".to_string()),
+            window_title: Some(fx["supplier_title"].as_str().unwrap().to_string()),
             url: None,
-            context_anchor: Some("chat:WeChat:供应商沟通".to_string()),
-            content: "八天前确定的硬件模具报价是 35000 元，永久纯文本记忆保留。".to_string(),
+            context_anchor: Some(fx["supplier_anchor"].as_str().unwrap().to_string()),
+            content: fx["supplier_content"].as_str().unwrap().to_string(),
             token_estimate: 28,
             started_at: eight_days_ago,
             ended_at: eight_days_ago + 60,
@@ -215,7 +233,7 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
             window_title: Some("Stripe Pricing Spec".to_string()),
             url: Some("https://github.com/capy-ai/capy/issues/12".to_string()),
             context_anchor: Some("url:github.com/capy-ai/capy".to_string()),
-            content: "Desktop買斷版定价 $39，支持一行命令 brew install capy 接入本地记忆库。".to_string(),
+            content: fx["pricing_content"].as_str().unwrap().to_string(),
             token_estimate: 32,
             started_at: ten_mins_ago,
             ended_at: ten_mins_ago + 45,
@@ -228,16 +246,22 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
         }],
     )?;
 
-    // 4. Verify >=3 char FTS5 trigram search AND 1-2 char Chinese fallback ("报价")
+    // 4. Verify >=3 char FTS5 trigram search AND 1-2 char CJK fallback
     let fts_hits = db.search_sessions("brew install", None, None, 10, 150)?;
     assert_eq!(fts_hits.len(), 1);
     assert_eq!(fts_hits[0].app_name, "Google Chrome");
 
-    let short_cjk_hits = db.search_sessions("报价", None, Some("WeChat"), 10, 150)?;
+    let short_cjk_hits = db.search_sessions(
+        fx["short_term_quote"].as_str().unwrap(),
+        None,
+        Some("WeChat"),
+        10,
+        150,
+    )?;
     assert_eq!(
         short_cjk_hits.len(),
         1,
-        "2-char Chinese query '报价' must succeed via LIKE fallback"
+        "2-char CJK query must succeed via LIKE fallback"
     );
     assert!(short_cjk_hits[0].snippet.contains("35000"));
 
@@ -245,10 +269,17 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
     let purge = db.purge_expired_media(7, now_ts)?;
     assert_eq!(purge.deleted_frame_rows, 1);
     assert_eq!(purge.deleted_frame_files, 1);
-    assert!(!old_snap.exists(), "8-day-old visual file must be physically unlinked");
-    assert!(new_snap.exists(), "Recent visual file within 7 days must be preserved");
+    assert!(
+        !old_snap.exists(),
+        "8-day-old visual file must be physically unlinked"
+    );
+    assert!(
+        new_snap.exists(),
+        "Recent visual file within 7 days must be preserved"
+    );
 
-    let still_searchable = db.search_sessions("硬件模具", None, None, 10, 150)?;
+    let still_searchable =
+        db.search_sessions(fx["supplier_query"].as_str().unwrap(), None, None, 10, 150)?;
     assert_eq!(
         still_searchable.len(),
         1,
@@ -259,7 +290,10 @@ fn test_sqlite_fts5_cjk_fallback_7day_wipe_and_burn() -> Result<()> {
     let burn = db.burn_since(now_ts - 15 * 60)?;
     assert_eq!(burn.deleted_sessions, 1);
     assert_eq!(burn.deleted_frame_files, 1);
-    assert!(!new_snap.exists(), "Burned visual file must be physically deleted");
+    assert!(
+        !new_snap.exists(),
+        "Burned visual file must be physically deleted"
+    );
 
     let burned_search = db.search_sessions("brew install", None, None, 10, 150)?;
     assert!(
@@ -297,24 +331,18 @@ impl CaptureProvider for MockCaptureProvider {
         Ok(self.queue.front().expect("mock queue not empty").0.clone())
     }
 
+    fn take_signature(&mut self) -> Option<Vec<u8>> {
+        Some(vec![0xaa; 1024])
+    }
     fn capture_and_ocr(
         &mut self,
-        _prev_signature: Option<&[u8]>,
-        _min_diff_ratio: f64,
-        _high_motion_ratio: f64,
-        _is_fullscreen: bool,
-        _use_fast_ocr: bool,
-        _window_bounds: Option<[f64; 4]>,
-        snapshot_path: Option<&Path>,
+        request: capy::bridge::CaptureRequest<'_>,
     ) -> Result<CaptureFrameResponse> {
+        let snapshot = request.snapshot;
         self.capture_calls += 1;
-        let (_, mut resp) = self.queue.pop_front().expect("mock queue pop");
-        if let Some(p) = snapshot_path {
-            if let Some(parent) = p.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(p, b"mock-heic");
-            resp.snapshot_saved = true;
+        let (_, resp) = self.queue.pop_front().expect("mock queue pop");
+        if let Some(out) = snapshot {
+            out.extend_from_slice(b"mock-heic");
         }
         Ok(resp)
     }
@@ -331,16 +359,15 @@ fn test_privacy_circuit_breakers_and_daemon_engine() -> Result<()> {
     let data_dir = dir.join("data");
     let paths = CapyPaths::resolve(Some(&cfg_path), Some(&data_dir))?;
     paths.ensure_dirs()?;
-    let config = CapyConfig::load_or_create(&paths.config_file)?;
+    let config = paths.initialize_config()?;
+    assert!(config.save_images());
     let db = CapyDb::open(&paths.db_file)?;
 
     let ok_resp = CaptureFrameResponse {
         status: "ok".to_string(),
         diff_ratio: 0.12,
-        signature_hex: "aa".repeat(1024),
         width: 1920,
         height: 1080,
-        snapshot_saved: false,
         boxes: vec![box_at("Working on Capy Rust engine MVP", 0.2, 0.3)],
         error: None,
     };
@@ -429,17 +456,33 @@ fn test_privacy_circuit_breakers_and_daemon_engine() -> Result<()> {
     ];
 
     let mut engine = DaemonEngine::new(config, paths, db, MockCaptureProvider::new(scenarios));
-    let t0 = Local.with_ymd_and_hms(2026, 12, 11, 14, 0, 0).single().unwrap();
+    let t0 = Local
+        .with_ymd_and_hms(2026, 12, 11, 14, 0, 0)
+        .single()
+        .unwrap();
 
     // Tick 1: Cursor -> Captured
     let out1 = engine.tick(t0)?;
     assert!(matches!(out1, TickOutcome::Captured { .. }));
     assert_eq!(engine.provider.capture_calls, 1);
 
+    let path = engine
+        .paths
+        .chunks_dir
+        .join("2026-12-11")
+        .join(format!("frame_{}_0.heic", t0.timestamp()));
+    let ciphertext = fs::read(path)?;
+    assert!(ciphertext.starts_with(b"CAPYIMG\x01"));
+    assert_eq!(ciphertext.len(), b"mock-heic".len() + 36);
+    assert!(!ciphertext.windows(9).any(|v| v == b"mock-heic"));
+
     // Tick 2: 1Password -> SkippedPrivacy("denied_app"), flushes Cursor session, 0 new capture calls!
     let out2 = engine.tick(t0 + chrono::Duration::seconds(2))?;
     assert_eq!(out2, TickOutcome::SkippedPrivacy("denied_app"));
-    assert_eq!(engine.provider.capture_calls, 1, "Must NEVER capture screen pixels when 1Password is active");
+    assert_eq!(
+        engine.provider.capture_calls, 1,
+        "Must NEVER capture screen pixels when 1Password is active"
+    );
     pop_front_on_skip(&mut engine);
 
     // Tick 3: Incognito -> SkippedPrivacy("incognito_window")
@@ -460,7 +503,9 @@ fn test_privacy_circuit_breakers_and_daemon_engine() -> Result<()> {
     assert_eq!(engine.provider.capture_calls, 1);
 
     // Confirm only the clean Cursor session was persisted
-    let hits = engine.db.search_sessions("Capy Rust", None, None, 10, 150)?;
+    let hits = engine
+        .db
+        .search_sessions("Capy Rust", None, None, 10, 150)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].context_anchor.as_deref(), Some("project:capy"));
 
@@ -474,11 +519,16 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
     let db_path = dir.join("capy.db");
     let mut db = CapyDb::open(&db_path)?;
 
-    let now = Local::now();
-    let today_str = now.format("%Y-%m-%d").to_string();
-    let base_ts = now.timestamp() - 1200;
+    // Keep the complete fixture on one local day even when tests run just after midnight.
+    let day = Local::now().date_naive().pred_opt().unwrap();
+    let base_ts = Local
+        .from_local_datetime(&day.and_hms_opt(12, 0, 0).unwrap())
+        .single()
+        .unwrap()
+        .timestamp();
 
-    // Stitch cross-app workflow around "网关重构" (Gateway Refactor):
+    let fx = mvp_fx();
+    // Stitch cross-app workflow around Gateway Refactor topic:
     // 1) Chrome viewing RFC doc
     db.insert_session_with_frames(
         &NewSession {
@@ -488,7 +538,7 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
             window_title: Some("Gateway Retry RFC".to_string()),
             url: Some("https://github.com/acme/gateway/pull/88".to_string()),
             context_anchor: Some("url:github.com/acme/gateway".to_string()),
-            content: "已排除 gRPC 双向流方案（兼容性问题），改用幂等 Token 重试机制。".to_string(),
+            content: fx["gateway_ruled_out"].as_str().unwrap().to_string(),
             token_estimate: 35,
             started_at: base_ts - 180,
             ended_at: base_ts - 60,
@@ -496,16 +546,19 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
         &[],
     )?;
 
-    // 2) Opt-in meeting audio session ([我]/[对方])
+    // 2) Opt-in meeting audio session ([Me]/[Other] transcript)
     db.insert_session_with_frames(
         &NewSession {
             source_type: "audio".to_string(),
             app_bundle_id: "com.capy.rec".to_string(),
             app_name: "Capy Rec".to_string(),
-            window_title: Some("网关重构评审".to_string()),
+            window_title: Some(fx["gateway_review_title"].as_str().unwrap().to_string()),
             url: None,
-            context_anchor: Some("meeting:网关重构评审".to_string()),
-            content: "[对方] 风控接口限流阈值明天中午前给你答复。\n[我] 好，那我先把网关重构停在 retry middleware 单元测试这一步。".to_string(),
+            context_anchor: Some(fx["gateway_review_anchor"].as_str().unwrap().to_string()),
+            content: fx["gateway_review_transcript"]
+                .as_str()
+                .unwrap()
+                .to_string(),
             token_estimate: 52,
             started_at: base_ts,
             ended_at: base_ts + 120,
@@ -516,9 +569,11 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
     // 3) Bulk sessions to verify search_memory < 2,000 token budget enforcement
     for idx in 0..25 {
         let filler = format!(
-            "压测日志批次 #{}：网关重构吞吐量稳定在 15k QPS，详细采样数据 {}",
+            "{} #{}: {} {}",
+            fx["load_test_prefix"].as_str().unwrap(),
             idx,
-            "延迟分布正常 ".repeat(30)
+            fx["load_test_mid"].as_str().unwrap(),
+            fx["load_test_repeat"].as_str().unwrap().repeat(30)
         );
         db.insert_session_with_frames(
             &NewSession {
@@ -580,12 +635,14 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
             "method": "tools/call",
             "params": {
                 "name": "search_memory",
-                "arguments": { "query": "网关重构", "time_range": "7d", "limit": 30 }
+                "arguments": { "query": fx["gateway_topic"].as_str().unwrap(), "time_range": "7d", "limit": 30 }
             }
         }),
     )
     .unwrap();
-    let search_text = search_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let search_text = search_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(
         estimate_tokens(search_text) <= 2050,
         "search_memory output must stay within ~2k token budget"
@@ -600,12 +657,14 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
             "method": "tools/call",
             "params": {
                 "name": "get_timeline_overview",
-                "arguments": { "date": today_str }
+                "arguments": { "date": day.to_string() }
             }
         }),
     )
     .unwrap();
-    let timeline_text = timeline_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let timeline_text = timeline_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(timeline_text.contains("Capy Rec") && timeline_text.contains("Google Chrome"));
 
     // Verify `resume_context` stitches primary audio session + lateral Chrome PR URL!
@@ -618,7 +677,7 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
             "params": {
                 "name": "resume_context",
                 "arguments": {
-                    "topic": "网关重构评审",
+                    "topic": fx["gateway_review_title"].as_str().unwrap(),
                     "lookback_days": 14,
                     "window_minutes": 10
                 }
@@ -626,12 +685,14 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
         }),
     )
     .unwrap();
-    let resume_text = resume_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let resume_text = resume_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(resume_text.contains("retry middleware"));
     assert!(resume_text.contains("https://github.com/acme/gateway/pull/88"));
-    assert!(resume_text.contains("已排除 gRPC 双向流方案"));
+    assert!(resume_text.contains(fx["gateway_ruled_out_snippet"].as_str().unwrap()));
 
-    // Verify `capy init` multi-client auto-configuration in isolated fake HOME
+    // Verify `capy grant` / `capy revoke` manual MCP opt-in in isolated fake HOME
     let fake_home = dir.join("fake_home");
     fs::create_dir_all(fake_home.join(".claude"))?;
     fs::create_dir_all(fake_home.join(".codex"))?;
@@ -642,15 +703,45 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
     fs::create_dir_all(fake_home.join(".gemini").join("antigravity"))?;
 
     let fake_bin = PathBuf::from("/opt/homebrew/bin/capy");
-    let outcomes = auto_configure_mcp_clients(&fake_home, &fake_bin, None, None, false)?;
+
+    // 1. Discover without modifying anything
+    let discovered = discover_mcp_clients(&fake_home);
+    assert!(discovered
+        .iter()
+        .any(|c| c.id == "claude-code" && c.detected && !c.mcp_enabled));
+    assert!(discovered
+        .iter()
+        .any(|c| c.id == "codex" && c.detected && !c.mcp_enabled));
+    assert!(discovered
+        .iter()
+        .any(|c| c.id == "antigravity" && c.detected && !c.mcp_enabled));
+
+    // 2. Calling configure with empty grant_ids must leave all configs untouched
+    let noop_outcomes = configure_mcp_clients(&fake_home, &fake_bin, None, None, &[], &[], false)?;
+    assert!(noop_outcomes.iter().all(|o| o.action != "configured"));
+    assert!(!fake_home.join(".claude.json").exists());
+
+    // 3. Manually grant ONLY Claude Code and Codex (Antigravity must remain untouched)
+    let outcomes = configure_mcp_clients(
+        &fake_home,
+        &fake_bin,
+        None,
+        None,
+        &["claude-code".to_string(), "codex".to_string()],
+        &[],
+        false,
+    )?;
     let configured: Vec<&str> = outcomes
         .iter()
         .filter(|o| o.action == "configured")
         .map(|o| o.agent_name.as_str())
         .collect();
-    assert!(configured.contains(&"Claude Code"));
-    assert!(configured.contains(&"Codex"));
-    assert!(configured.contains(&"Antigravity"));
+    assert_eq!(configured, vec!["Claude Code", "Codex"]);
+    assert!(!fake_home
+        .join(".gemini")
+        .join("antigravity")
+        .join("mcp_config.json")
+        .exists());
 
     // Check existing Codex setting was preserved alongside `[mcp_servers.capy]`
     let codex_after = fs::read_to_string(fake_home.join(".codex").join("config.toml"))?;
@@ -662,6 +753,25 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
         claude_json["mcpServers"]["capy"]["command"],
         "/opt/homebrew/bin/capy"
     );
+
+    // 4. Revoke Codex while keeping Claude Code enabled
+    let revoke_outcomes = configure_mcp_clients(
+        &fake_home,
+        &fake_bin,
+        None,
+        None,
+        &[],
+        &["codex".to_string()],
+        false,
+    )?;
+    assert!(revoke_outcomes
+        .iter()
+        .any(|o| o.id == "codex" && o.action == "revoked"));
+    assert!(revoke_outcomes
+        .iter()
+        .any(|o| o.id == "claude-code" && o.action == "unchanged_enabled"));
+    let codex_revoked = fs::read_to_string(fake_home.join(".codex").join("config.toml"))?;
+    assert!(codex_revoked.contains("gpt-5-codex") && !codex_revoked.contains("[mcp_servers.capy]"));
 
     assert_eq!(parse_duration_secs("15m")?, 900);
     let _ = fs::remove_dir_all(&dir);
@@ -679,5 +789,318 @@ fn test_live_macos_swift_bridge_ffi_smoke() -> Result<()> {
     assert!(!ctx.app_bundle_id.is_empty());
     assert!(!ctx.app_name.is_empty());
     assert!(ctx.idle_seconds >= 0.0);
+
+    let apps = MacOSCaptureProvider::list_installed_apps()?;
+    assert!(
+        !apps.is_empty(),
+        "Expected at least one installed macOS app"
+    );
+    assert!(apps
+        .iter()
+        .all(|a| !a.name.is_empty() && !a.bundle_id.is_empty()));
+    Ok(())
+}
+
+#[test]
+fn test_capy_status_reports_major_resource_consumption() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("capy_status_res_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let data_dir = dir.join("data");
+    let config_file = dir.join("config.toml");
+    let today_folder = Local::now().format("%Y-%m-%d").to_string();
+    fs::create_dir_all(data_dir.join("chunks").join(&today_folder))?;
+
+    // Seed storage files so breakdown is non-zero
+    fs::write(
+        data_dir
+            .join("chunks")
+            .join(&today_folder)
+            .join("frame_1.heic"),
+        vec![0_u8; 4096],
+    )?;
+    fs::write(data_dir.join("capyd.log"), "[capyd] started\n")?;
+    // Point PID file to current test process so daemon appears running with live metrics
+    fs::write(
+        data_dir.join("capyd.pid"),
+        format!("{}\n", std::process::id()),
+    )?;
+
+    let owner = fs::File::open(data_dir.join("capyd.pid"))?;
+    owner.try_lock()?;
+    let capy_bin = env!("CARGO_BIN_EXE_capy");
+
+    // 1. Verify JSON output
+    let json_out = std::process::Command::new(capy_bin)
+        .args([
+            "--config",
+            config_file.to_str().unwrap(),
+            "--data-dir",
+            data_dir.to_str().unwrap(),
+            "status",
+            "--json",
+        ])
+        .output()?;
+    assert!(
+        json_out.status.success(),
+        "capy status --json failed: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&json_out.stdout)?;
+    assert_eq!(payload["running"], true);
+    assert!(
+        payload["resources"]["process"]["rss_bytes"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(
+        payload["resources"]["process"]["threads"]
+            .as_i64()
+            .unwrap_or(0)
+            >= 1
+    );
+    let disk_size = data_dir
+        .join("chunks")
+        .join(&today_folder)
+        .join("frame_1.heic")
+        .metadata()?
+        .len();
+    assert_eq!(disk_size, 4096 + 36);
+    assert_eq!(
+        payload["resources"]["storage"]["visual_cache_bytes"],
+        disk_size
+    );
+    assert_eq!(
+        payload["resources"]["storage"]["today_visual_cache_bytes"],
+        disk_size
+    );
+    assert!(
+        payload["resources"]["storage"]["log_bytes"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(
+        payload["resources"]["storage"]["total_bytes"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 4096
+    );
+
+    // 2. Verify human-readable output
+    let text_out = std::process::Command::new(capy_bin)
+        .args([
+            "--config",
+            config_file.to_str().unwrap(),
+            "--data-dir",
+            data_dir.to_str().unwrap(),
+            "status",
+        ])
+        .output()?;
+    assert!(text_out.status.success());
+    let stdout = String::from_utf8_lossy(&text_out.stdout);
+    assert!(stdout.contains("Resources"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("Memory (RAM)"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("CPU"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("Storage"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("SQLite Index"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("Visual Cache"), "stdout:\n{}", stdout);
+    assert!(stdout.contains("Daemon Log"), "stdout:\n{}", stdout);
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn test_cli_whitelist_and_blacklist_config() -> Result<()> {
+    let dir = temp_test_dir("cli_allow_deny");
+    let config_file = dir.join("config.toml");
+    let data_dir = dir.join("data");
+    fs::create_dir_all(&data_dir)?;
+
+    let capy_bin = env!("CARGO_BIN_EXE_capy");
+    let run_cli = |extra: &[&str]| -> Result<Value> {
+        let mut args = vec![
+            "--config",
+            config_file.to_str().unwrap(),
+            "--data-dir",
+            data_dir.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let out = std::process::Command::new(capy_bin).args(&args).output()?;
+        assert!(
+            out.status.success(),
+            "capy {:?} failed: {}",
+            extra,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+
+    // 1. Add whitelist apps (with deduplication)
+    let added = run_cli(&[
+        "config", "allow", "add", "Cursor", "iTerm2", "cursor", "--json",
+    ])?;
+    assert_eq!(added["allow_apps"], serde_json::json!(["Cursor", "iTerm2"]));
+
+    // 2. Remove one whitelist app
+    let removed = run_cli(&["config", "allow", "remove", "iterm2", "--json"])?;
+    assert_eq!(removed["allow_apps"], serde_json::json!(["Cursor"]));
+
+    // 3. Add custom blacklist app, title, and URL
+    let deny_app = run_cli(&[
+        "config",
+        "deny",
+        "add",
+        "WeChat",
+        "com.tencent.xinWeChat",
+        "--json",
+    ])?;
+    assert!(deny_app["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "WeChat"));
+
+    let fx = mvp_fx();
+    let deny_title_pat = fx["deny_title_pattern"].as_str().unwrap();
+    let deny_title = run_cli(&[
+        "config",
+        "deny",
+        "add",
+        "--kind",
+        "title",
+        deny_title_pat,
+        "--json",
+    ])?;
+    assert!(deny_title["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == deny_title_pat));
+
+    let deny_url = run_cli(&[
+        "config",
+        "deny",
+        "add",
+        "--kind",
+        "url",
+        "internal.corp",
+        "--json",
+    ])?;
+    assert!(deny_url["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "internal.corp"));
+
+    // 4. Verify reloaded config + privacy evaluation
+    let loaded = CapyConfig::load_or_create(&config_file)?;
+    let now = Local::now();
+
+    let cursor_ctx = ContextSnapshot {
+        is_locked: false,
+        idle_seconds: 1.0,
+        app_bundle_id: "com.todesktop.cursor".to_string(),
+        app_name: "Cursor".to_string(),
+        window_title: Some("main.rs — capy".to_string()),
+        url: None,
+        document_path: None,
+        is_incognito: false,
+        is_fullscreen: false,
+        window_bounds: None,
+    };
+    assert_eq!(
+        capy::privacy::evaluate_privacy(&loaded, &cursor_ctx, now),
+        capy::privacy::PrivacyDecision::Allow
+    );
+
+    let notes_ctx = ContextSnapshot {
+        app_bundle_id: "com.apple.Notes".to_string(),
+        app_name: "Notes".to_string(),
+        ..cursor_ctx.clone()
+    };
+    assert_eq!(
+        capy::privacy::evaluate_privacy(&loaded, &notes_ctx, now),
+        capy::privacy::PrivacyDecision::Skip("not_in_allow_apps")
+    );
+
+    let secret_title_ctx = ContextSnapshot {
+        window_title: Some(fx["deny_title_sample"].as_str().unwrap().to_string()),
+        ..cursor_ctx.clone()
+    };
+    assert_eq!(
+        capy::privacy::evaluate_privacy(&loaded, &secret_title_ctx, now),
+        capy::privacy::PrivacyDecision::Skip("denied_window_title")
+    );
+
+    // 5. Batch update via `config set` including direct capture/OCR/idle/threshold flags
+    let set_res = run_cli(&[
+        "config",
+        "set",
+        "--capture-interval-ms",
+        "4500",
+        "--ocr-level",
+        "fast",
+        "--idle-threshold-secs",
+        "240",
+        "--min-frame-diff-ratio",
+        "0.05",
+        "--fullscreen-video-diff-ratio",
+        "0.75",
+        "--allow-apps-json",
+        "[]",
+        "--deny-apps-json",
+        "[\"WeChat\",\"1Password*\"]",
+        "--json",
+    ])?;
+    assert_eq!(set_res["capture_interval_ms"], serde_json::json!(4500));
+    assert_eq!(set_res["ocr_level"], serde_json::json!("fast"));
+    assert_eq!(set_res["idle_threshold_secs"], serde_json::json!(240.0));
+    assert_eq!(set_res["min_frame_diff_ratio"], serde_json::json!(0.05));
+    assert_eq!(
+        set_res["fullscreen_video_diff_ratio"],
+        serde_json::json!(0.75)
+    );
+    assert_eq!(set_res["allow_apps"], serde_json::json!([]));
+    assert_eq!(
+        set_res["deny_apps"],
+        serde_json::json!(["WeChat", "1Password*"])
+    );
+
+    // 6. Reset blacklist restores defaults
+    let reset_res = run_cli(&["config", "deny", "reset", "--kind", "app", "--json"])?;
+    assert!(reset_res["deny_apps"].as_array().unwrap().len() >= 10);
+
+    // 7. `config show --json` exposes all updated fields & privacy lists
+    let show_res = run_cli(&["config", "show", "--json"])?;
+    assert_eq!(show_res["capture_interval_ms"], serde_json::json!(4500));
+    assert_eq!(show_res["ocr_level"], serde_json::json!("fast"));
+    assert_eq!(show_res["idle_threshold_secs"], serde_json::json!(240.0));
+    assert!(show_res["allow_apps"].is_array());
+    assert!(show_res["deny_apps"].is_array());
+    assert!(show_res["deny_window_titles"].is_array());
+    assert!(show_res["deny_url_keywords"].is_array());
+
+    // 8. Validation rejects out-of-range values
+    let bad_interval = std::process::Command::new(capy_bin)
+        .arg("--config")
+        .arg(&config_file)
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .args(["config", "set", "--capture-interval-ms", "500"])
+        .output()?;
+    assert!(!bad_interval.status.success());
+
+    let bad_ocr = std::process::Command::new(capy_bin)
+        .arg("--config")
+        .arg(&config_file)
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .args(["config", "set", "--ocr-level", "turbo"])
+        .output()?;
+    assert!(!bad_ocr.status.success());
+
+    let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
