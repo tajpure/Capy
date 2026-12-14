@@ -108,6 +108,7 @@ impl Heartbeat {
                 .open(&tmp)?;
             let mut data = serde_json::to_value(state)?;
             data["pid"] = pid.into();
+            data["version"] = env!("CARGO_PKG_VERSION").into();
             data["updated_at"] = Local::now().timestamp().into();
             data["last_saved_at"] = self.saved_at.into();
             serde_json::to_writer(&mut file, &data)?;
@@ -124,6 +125,7 @@ impl Heartbeat {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct DaemonStatusSnapshot {
     pub pid: i32,
+    pub version: Option<String>,
     pub state: String,
     pub permissions: Option<PermissionStatus>,
     pub updated_at: i64,

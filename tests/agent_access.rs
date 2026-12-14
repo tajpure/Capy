@@ -48,6 +48,23 @@ fn every_client_round_trips_in_an_isolated_home() {
     home.apply(&ids, "", true).unwrap();
     assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
     home.apply(&ids, "", false).unwrap();
+    let targets = capy::init::inspect_mcp_targets(&home.0);
+    assert_eq!(targets.len(), SUPPORTED_CLIENT_IDS.len());
+    for target in targets {
+        assert_eq!(
+            target.command.as_deref(),
+            Some(Path::new("/Applications/Capy Test/capyd")),
+            "{}",
+            target.name
+        );
+        assert_eq!(
+            target.data_dir.as_deref(),
+            Some(Path::new("/tmp/中文 data")),
+            "{}",
+            target.name
+        );
+        assert_eq!(target.issue, None, "{}", target.name);
+    }
     let clients = discover_mcp_clients(&home.0);
     assert_eq!(clients.len(), SUPPORTED_CLIENT_IDS.len());
     let args = json!([
@@ -279,4 +296,139 @@ fn honors_client_specific_paths_without_selecting_sibling_apps() {
         .unwrap()
         .contains("review"));
     assert!(!home.0.join(".gemini/config/mcp_config.json").exists());
+}
+
+fn doctor(home: &Home) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_capy"));
+    cmd.env("HOME", &home.0)
+        .env_remove("CAPY_DATA_DIR")
+        .env_remove("CAPY_CONFIG_PATH")
+        .env("PATH", home.0.join("bin"))
+        .args(["doctor", "--json"]);
+    cmd
+}
+
+fn diagnosis(cmd: &mut Command) -> Value {
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{:?}", out.stderr);
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn doctor_finds_stale_servers_and_never_runs_configured_programs() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("doctor");
+    let old = home.0.join("target/release");
+    let marker = home.0.join("executed");
+    for file in ["target/release/capy", "target/release/capyd", "bin/capy"] {
+        home.write(
+            file,
+            &format!(
+                "#!/bin/sh\n: > '{}'\n# listChangedserverInfo0.2.0instructions\n",
+                marker.display()
+            ),
+        );
+        fs::set_permissions(home.0.join(file), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let config = format!(
+        r#"[mcp_servers.capy]
+command = "{}/capy"
+args = ["--data-dir=/tmp/some-other-database", "mcp"]
+env = {{ CAPY_DB_KEY = "private-secret" }}"#,
+        old.display()
+    );
+    home.write(".codex/config.toml", &config);
+    home.write(
+        ".cursor/mcp.json",
+        r#"{"mcpServers":{"capy":{"disabled":true,"command":"/no/capyd"}}}"#,
+    );
+    home.write(".claude.json", r#"{"mcpServers":{"capy":{"command":"/missing/capyd","args":["mcp","private-extra-flag"]}}}"#);
+    home.write(".gemini/settings.json", "{broken private-config");
+    let out = diagnosis(&mut doctor(&home));
+    assert_eq!(out["cli_database"], "not_initialized");
+    assert!(!out.to_string().contains("private-"));
+    let clients = out["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 3);
+    let codex = clients.iter().find(|v| v["name"] == "Codex").unwrap();
+    assert_eq!(codex["server"]["version"], "0.2.0");
+    assert!(codex["server"]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("target/release/capyd"));
+    for issue in [
+        "Development build",
+        "data-dir",
+        "version differs",
+        "missing or not executable",
+        "Cannot read or parse",
+    ] {
+        assert!(out.to_string().contains(issue), "missing {issue}: {out}");
+    }
+    assert!(!home.0.join(".local").exists());
+    assert!(!marker.exists());
+    assert_eq!(
+        fs::read_to_string(home.0.join(".codex/config.toml")).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn doctor_checks_silent_access_without_exposing_keys_and_respects_pause() {
+    let home = Home::new("doctor-read");
+    let data = home.0.join("history");
+    let path = data.join("capy.db");
+    let key = "ab".repeat(32);
+    drop(capy::db::CapyDb::open_with_key(&path, &key).unwrap());
+    let mut cmd = doctor(&home);
+    cmd.arg("--data-dir").arg(&data).env("CAPY_DB_KEY", &key);
+    let out = diagnosis(&mut cmd);
+    assert_eq!(out["cli_database"], "environment_key");
+    assert!(!out.to_string().contains(&key));
+    cmd.env("CAPY_DB_KEY", "cd".repeat(32));
+    assert_eq!(diagnosis(&mut cmd)["cli_database"], "unavailable");
+    fs::write(capy::mcp::pause_marker(&path), "").unwrap();
+    assert_eq!(diagnosis(&mut cmd)["cli_database"], "skipped_paused");
+    assert!(capy::mcp::access_paused(&path));
+}
+
+#[test]
+fn homebrew_snippet_tracks_upgrades_only_via_a_matching_alias() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new("doctor-brew");
+    let root = home.0.canonicalize().unwrap();
+    let version = root.join("Cellar/capy/0.3.1");
+    let alias = root.join("opt/capy");
+    fs::create_dir_all(version.join("bin")).unwrap();
+    fs::create_dir_all(root.join("opt")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_capy"), version.join("bin/capy")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_capyd"), version.join("bin/capyd")).unwrap();
+    let snippet = || {
+        let out = Command::new(version.join("bin/capy"))
+            .env("HOME", &root)
+            .args(["agents", "--snippet"])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["mcpServers"]["capy"]["command"]
+            .clone()
+    };
+    assert_eq!(snippet(), json!(version.join("bin/capyd")));
+    symlink(&version, &alias).unwrap();
+    assert_eq!(snippet(), json!(alias.join("bin/capyd")));
+    home.write(
+        ".codex/config.toml",
+        &format!(
+            "[mcp_servers.capy]\ncommand = {}\nargs = [\"mcp\"]",
+            snippet()
+        ),
+    );
+    let report = diagnosis(
+        Command::new(version.join("bin/capy"))
+            .env("HOME", &root)
+            .args(["doctor", "--json"]),
+    );
+    assert_eq!(report["clients"][0]["issues"], json!([]), "{report}");
+    assert_eq!(report["mcp"]["version"], env!("CARGO_PKG_VERSION"));
+    fs::remove_file(alias).unwrap();
+    home.write("opt/capy/bin/capyd", "other install");
+    assert_eq!(snippet(), json!(version.join("bin/capyd")));
 }

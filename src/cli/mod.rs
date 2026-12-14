@@ -3,6 +3,7 @@ mod args;
 mod config;
 mod daemon;
 mod data;
+mod doctor;
 mod home;
 mod onboarding;
 mod query;
@@ -41,6 +42,7 @@ pub(super) fn run() -> Result<()> {
     };
 
     match command {
+        Commands::Doctor { json } => doctor::run(&paths, json),
         Commands::Setup { preview } => onboarding::setup(&paths, preview),
         Commands::Privacy { action, json } => onboarding::privacy(&paths, action, json),
         Commands::Mcp => run_mcp_via_capyd(&paths, cli.config.as_deref(), cli.data_dir.as_deref()),

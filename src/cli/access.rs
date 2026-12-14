@@ -7,7 +7,23 @@ use capy::init::{
 use capy::mcp::{load_mcp_verification, McpVerificationState};
 use capy::ui::{shorten_home, ClientPickerItem, Theme};
 use std::io::{self, IsTerminal};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Keep new MCP grants working after a Homebrew upgrade. Only use an alias
+/// when it already resolves to this installation.
+pub(super) fn mcp_binary() -> Result<PathBuf> {
+    let bin = resolve_sibling_capyd()?;
+    Ok(stable_mcp_path(&bin).unwrap_or(bin))
+}
+
+pub(super) fn stable_mcp_path(bin: &Path) -> Option<PathBuf> {
+    let cellar = bin.ancestors().nth(4)?;
+    if !bin.ancestors().nth(3)?.ends_with("Cellar/capy") {
+        return None;
+    }
+    let alias = cellar.parent()?.join("opt/capy/bin").join(bin.file_name()?);
+    (alias.canonicalize().ok()? == bin.canonicalize().ok()?).then_some(alias)
+}
 
 pub(super) const ACCESS_TITLE: &str = "Agent access";
 
@@ -22,6 +38,9 @@ fn client_status_text(
 ) -> &'static str {
     if c.mcp_enabled {
         if let Some(activity) = verification.match_client(&c.id, &c.agent_name) {
+            if activity.keychain_denied_at.is_some() {
+                return "Keychain denied (capy doctor)";
+            }
             if activity.last_tool_call_at.is_some() {
                 return "verified";
             }
@@ -102,7 +121,7 @@ pub(super) fn cmd_agents(
     data: Option<&Path>,
 ) -> Result<()> {
     if snippet {
-        let doc = mcp_snippet(&resolve_sibling_capyd()?, config, data)?;
+        let doc = mcp_snippet(&mcp_binary()?, config, data)?;
         println!("{}", serde_json::to_string_pretty(&doc)?);
         return Ok(());
     }
@@ -128,7 +147,7 @@ pub(super) fn pick_and_apply_mcp_access(
     first_run: bool,
 ) -> Result<AccessSelectionResult> {
     let home = dirs::home_dir().ok_or_else(|| anyhow!("Cannot resolve user home directory"))?;
-    let mcp_bin = resolve_sibling_capyd()?;
+    let mcp_bin = mcp_binary()?;
     let mut discovered = discover_mcp_clients(&home);
     discovered.sort_by_key(|c| {
         (

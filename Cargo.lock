@@ -108,6 +108,7 @@ dependencies = [
  "dirs",
  "jsonc-parser",
  "libc",
+ "memchr",
  "rusqlite",
  "rustc-hash 2.1.4",
  "serde",

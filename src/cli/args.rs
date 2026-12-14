@@ -34,6 +34,7 @@ Privacy & Data:
   import      Merge a full archive or legacy export into this database
 
 Setup & Daemon:
+  doctor      Diagnose MCP paths, versions and silent Keychain access
   setup       Review privacy settings, start capture and connect agents
   start       Start the background `capyd` daemon
   stop        Stop the running background `capyd` daemon cleanly
@@ -67,6 +68,12 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum Commands {
+    /// Diagnose MCP paths, versions and silent Keychain access without changing settings
+    Doctor {
+        /// Format output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Review privacy settings, then optionally start capture and connect agents
     Setup {
         /// Show the flow without requesting permissions, starting capture or writing settings

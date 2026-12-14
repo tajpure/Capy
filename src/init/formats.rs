@@ -23,6 +23,13 @@ pub(super) enum ConfigFormat {
 
 use ConfigFormat::*;
 
+pub(super) struct ServerEntry {
+    pub enabled: bool,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub data_dir: Option<String>,
+}
+
 impl ConfigFormat {
     fn keys(self) -> &'static [&'static str] {
         match self {
@@ -53,6 +60,10 @@ impl ConfigFormat {
 
     // A disabled entry is still removable and retains its user-defined tool policy.
     pub fn entry(self, raw: &str) -> Result<Option<bool>> {
+        Ok(self.inspect(raw)?.map(|entry| entry.enabled))
+    }
+
+    pub(super) fn inspect(self, raw: &str) -> Result<Option<ServerEntry>> {
         if raw.trim().is_empty() {
             return Ok(None);
         }
@@ -64,31 +75,86 @@ impl ConfigFormat {
                     servers
                         .and_then(Item::as_array_of_tables)
                         .and_then(|list| list.iter().find(|t| is_capy(t)))
-                        .map(|t| t.get("enabled"))
+                        .map(|t| t as &dyn TableLike)
                 } else {
                     servers
                         .and_then(|s| s.get("capy"))
-                        .map(|t| t.get("enabled"))
+                        .and_then(Item::as_table_like)
                 };
-                Ok(entry.map(|flag| flag.is_none_or(|v| v.as_bool() == Some(true))))
+                Ok(entry.map(|e| ServerEntry {
+                    enabled: e.get("enabled").is_none_or(|v| v.as_bool() == Some(true)),
+                    command: e.get("command").and_then(Item::as_str).map(String::from),
+                    args: e
+                        .get("args")
+                        .and_then(Item::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| a.as_str().map(String::from))
+                        .collect(),
+                    data_dir: e
+                        .get("env")
+                        .and_then(|v| v.get("CAPY_DATA_DIR"))
+                        .and_then(Item::as_str)
+                        .map(String::from),
+                }))
             }
             Hermes | Goose => {
                 let doc = raw.parse::<Document>()?;
+                let program = if self == Goose { "cmd" } else { "command" };
                 Ok(doc
                     .get_mapping(self.keys()[0])
                     .and_then(|s| s.get_mapping("capy"))
-                    .map(|e| {
-                        e.get("enabled")
-                            .is_none_or(|v| v.as_scalar().and_then(|s| s.as_bool()) == Some(true))
+                    .map(|e| ServerEntry {
+                        enabled: e
+                            .get("enabled")
+                            .is_none_or(|v| v.as_scalar().and_then(|s| s.as_bool()) == Some(true)),
+                        command: e
+                            .get(program)
+                            .and_then(|v| Some(v.as_scalar()?.as_string())),
+                        args: e
+                            .get_sequence("args")
+                            .map(|seq| {
+                                seq.values()
+                                    .filter_map(|v| Some(v.as_scalar()?.as_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        data_dir: e
+                            .get_mapping("env")
+                            .and_then(|env| env.get("CAPY_DATA_DIR"))
+                            .and_then(|v| Some(v.as_scalar()?.as_string())),
                     }))
             }
             _ => {
                 let root: Value = parse_to_serde_value(raw, &self.options())?;
                 let servers = self.keys().iter().try_fold(&root, |v, k| v.get(*k));
                 Ok(servers.and_then(|s| s.get("capy")).map(|e| {
-                    e.is_object()
-                        && e.get("disabled").is_none_or(|v| v == false)
-                        && e.get("enabled").is_none_or(|v| v == true)
+                    let array = e.get("command").and_then(Value::as_array);
+                    let (cmd, args) = match array {
+                        Some(items) => (items.first(), items.get(1..).unwrap_or_default()),
+                        None => (
+                            e.get("command"),
+                            e.get("args")
+                                .and_then(Value::as_array)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default(),
+                        ),
+                    };
+                    ServerEntry {
+                        enabled: e.is_object()
+                            && e.get("disabled").is_none_or(|v| v == false)
+                            && e.get("enabled").is_none_or(|v| v == true),
+                        command: cmd.and_then(Value::as_str).map(String::from),
+                        args: args
+                            .iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect(),
+                        data_dir: e
+                            .pointer("/env/CAPY_DATA_DIR")
+                            .or_else(|| e.pointer("/environment/CAPY_DATA_DIR"))
+                            .and_then(Value::as_str)
+                            .map(String::from),
+                    }
                 }))
             }
         }

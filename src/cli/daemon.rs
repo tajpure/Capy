@@ -21,6 +21,26 @@ use std::time::{Duration, Instant};
 
 pub(super) fn resolve_sibling_capyd() -> Result<PathBuf> {
     let current_exe = std::env::current_exe().context("Failed to locate current `capy` binary")?;
+    let resolved_exe = fs::canonicalize(&current_exe).unwrap_or_else(|_| current_exe.clone());
+
+    // Prefer the bundled `Capy.app/Contents/MacOS/capyd` next to this `capy` binary
+    // (or in Homebrew's sibling `../libexec/Capy.app`) so `capy start` and `capy mcp`
+    // always execute the exact same signed binary and share one macOS Keychain ACL.
+    for exe in [&current_exe, &resolved_exe] {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("Capy.app/Contents/MacOS/capyd");
+            if bundled.is_file() {
+                return Ok(bundled);
+            }
+            if let Some(prefix) = dir.parent() {
+                let brew_bundled = prefix.join("libexec/Capy.app/Contents/MacOS/capyd");
+                if brew_bundled.is_file() {
+                    return Ok(brew_bundled);
+                }
+            }
+        }
+    }
+
     if let Some(dir) = current_exe.parent() {
         let candidate = dir.join("capyd");
         if candidate.exists() {

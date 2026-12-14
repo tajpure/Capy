@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Offline version detection for doctor. Never run a command found in a client config.
+#[used]
+static VERSION_MARKER: &str = concat!("CAPY_MCP_VERSION=", env!("CARGO_PKG_VERSION"), "\0");
+
 const MCP_TOKEN_BUDGET_SEARCH: i64 = 1950;
 /// Hard upper bound on a single MCP JSON-RPC message (4 MiB) to prevent Content-Length OOM DoS.
 const MCP_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -64,6 +68,8 @@ pub struct McpClientActivity {
     pub initialized_at: Option<i64>,
     pub last_tool_call_at: Option<i64>,
     pub last_tool: Option<String>,
+    pub server_version: Option<String>,
+    pub keychain_denied_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,7 +156,7 @@ impl McpVerificationState {
 }
 
 /// Lightweight local-only verification receipt for MCP handshakes and tool calls.
-/// Stores only client names, tool names, and timestamps — never query text or screen content.
+/// Stores names, server version and event timestamps. No query text or screen content.
 pub fn verification_status_path(db_path: &Path) -> PathBuf {
     db_path.with_extension("mcp-status.json")
 }
@@ -210,10 +216,16 @@ fn save_mcp_verification(db_path: &Path, state: &McpVerificationState) {
     }
 }
 
+enum VerificationEvent<'a> {
+    Handshake,
+    Tool(&'a str),
+    KeychainDenied,
+}
+
 fn update_mcp_verification(
     db_path: &Path,
     client_name: &str,
-    tool_name: Option<&str>,
+    event: VerificationEvent<'_>,
     now_ts: i64,
 ) {
     let clean_client = {
@@ -241,14 +253,16 @@ fn update_mcp_verification(
         }
         state.clients.push(McpClientActivity {
             client_name: clean_client.clone(),
-            initialized_at: None,
-            last_tool_call_at: None,
-            last_tool: None,
+            ..Default::default()
         });
         state.clients.last_mut().unwrap()
     };
 
-    if let Some(tool) = tool_name {
+    entry.server_version = Some(env!("CARGO_PKG_VERSION").into());
+    if let VerificationEvent::KeychainDenied = event {
+        entry.keychain_denied_at = Some(now_ts);
+    } else if let VerificationEvent::Tool(tool) = event {
+        entry.keychain_denied_at = None;
         let clean_tool = sanitize_label(tool, 64);
         entry.last_tool_call_at = Some(now_ts);
         if !clean_tool.is_empty() {
@@ -378,14 +392,19 @@ pub fn read_mcp_audit(db_path: &Path, limit: usize) -> Vec<McpAuditEntry> {
 }
 
 pub fn record_mcp_handshake(db_path: &Path, client_name: &str) {
-    update_mcp_verification(db_path, client_name, None, Local::now().timestamp());
+    update_mcp_verification(
+        db_path,
+        client_name,
+        VerificationEvent::Handshake,
+        Local::now().timestamp(),
+    );
 }
 
 pub fn record_mcp_tool_call(db_path: &Path, client_name: &str, tool_name: &str) {
     update_mcp_verification(
         db_path,
         client_name,
-        Some(tool_name),
+        VerificationEvent::Tool(tool_name),
         Local::now().timestamp(),
     );
 }
@@ -400,6 +419,7 @@ impl PendingOpen {
         &mut self,
         path: &Path,
         timeout: std::time::Duration,
+        client: &str,
     ) -> std::result::Result<CapyDb, String> {
         use std::sync::mpsc::{channel, RecvTimeoutError};
         if self.0.is_none() {
@@ -420,7 +440,8 @@ impl PendingOpen {
         self.0 = None;
         result.map_err(|_| "Capy database reader stopped".to_string())?.map_err(|e| {
             if e.is::<crate::bridge::KeychainInteractionRequired>() {
-                "Capy needs macOS Keychain access. Start or restart `capyd` (e.g. `capy start`) with the same binary and data directory as this MCP server, then retry. Never request a password in chat.".to_string()
+                update_mcp_verification(path, client, VerificationEvent::KeychainDenied, Local::now().timestamp());
+                "Capy needs macOS Keychain access. Run `capy doctor` locally to compare the MCP and capyd versions, paths and data directory. If stopped, run `capy start` from the same installation. Reconnect the client and retry. Never request a password in chat.".to_string()
             } else {
                 format!("Capy database unavailable: {e}")
             }
@@ -477,7 +498,11 @@ pub fn run_mcp_stdio_with_config(db_path: &Path, config_path: Option<&Path>) -> 
                     let db = match &mut database {
                         Some(db) => db,
                         None => {
-                            let db = pending.poll(db_path, std::time::Duration::from_secs(3))?;
+                            let db = pending.poll(
+                                db_path,
+                                std::time::Duration::from_secs(3),
+                                &active_client,
+                            )?;
                             if access_paused(db_path) {
                                 return Err(
                                     "Capy MCP access paused while opening the database.".into()
@@ -1686,10 +1711,11 @@ mod tests {
             .context("Failed to unlock Capy database key from macOS Keychain");
         sender.send(Err(err)).unwrap();
         let message = pending
-            .poll(Path::new(":memory:"), Duration::ZERO)
+            .poll(Path::new(":memory:"), Duration::ZERO, "test")
             .err()
             .unwrap();
         assert!(message.contains("capyd"));
+        assert!(message.contains("capy doctor"));
         assert!(message.contains("capy start"));
         assert!(!message.contains("Keychain prompt"));
         assert!(pending.0.is_none());
@@ -1702,11 +1728,11 @@ mod tests {
         let mut pending = PendingOpen(Some(receiver));
         let path = Path::new(":memory:");
         for _ in 0..2 {
-            let err = pending.poll(path, Duration::ZERO).err().unwrap();
+            let err = pending.poll(path, Duration::ZERO, "test").err().unwrap();
             assert!(err.contains("still opening"));
         }
         sender.send(CapyDb::in_memory(path)).unwrap();
-        assert!(pending.poll(path, Duration::ZERO).is_ok());
+        assert!(pending.poll(path, Duration::ZERO, "test").is_ok());
         assert!(pending.0.is_none());
     }
 
@@ -1930,7 +1956,12 @@ mod tests {
 
         assert!(load_mcp_verification(&db_path).last_verified_at.is_none());
 
-        update_mcp_verification(&db_path, "codex-mcp-client", None, 1000);
+        update_mcp_verification(
+            &db_path,
+            "codex-mcp-client",
+            VerificationEvent::Handshake,
+            1000,
+        );
         let after_init = load_mcp_verification(&db_path);
         assert_eq!(
             after_init.connected_since(900),
@@ -1944,7 +1975,16 @@ mod tests {
         update_mcp_verification(
             &db_path,
             "codex-mcp-client",
-            Some("get_timeline_overview"),
+            VerificationEvent::KeychainDenied,
+            1005,
+        );
+        let denied = load_mcp_verification(&db_path);
+        assert_eq!(denied.clients[0].keychain_denied_at, Some(1005));
+        assert!(denied.last_verified_at.is_none());
+        update_mcp_verification(
+            &db_path,
+            "codex-mcp-client",
+            VerificationEvent::Tool("get_timeline_overview"),
             1010,
         );
         let after_call = load_mcp_verification(&db_path);
@@ -1954,6 +1994,11 @@ mod tests {
         );
         let matched = after_call.match_client("codex", "Codex").unwrap();
         assert_eq!(matched.last_tool_call_at, Some(1010));
+        assert_eq!(matched.keychain_denied_at, None);
+        assert_eq!(
+            matched.server_version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(matched.last_tool.as_deref(), Some("get_timeline_overview"));
 
         let _ = fs::remove_dir_all(&dir);

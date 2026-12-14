@@ -90,6 +90,70 @@ pub fn discover_mcp_clients(home_dir: &Path) -> Vec<AgentClientStatus> {
         .collect()
 }
 
+/// Only expose known Capy launch fields. Configured commands are never executed.
+pub struct McpTarget {
+    pub name: &'static str,
+    pub config: PathBuf,
+    pub command: Option<PathBuf>,
+    pub data_dir: Option<PathBuf>,
+    pub issue: Option<&'static str>,
+}
+
+pub fn inspect_mcp_targets(home: &Path) -> Vec<McpTarget> {
+    CLIENTS
+        .iter()
+        .filter_map(|client| {
+            let (config, _) = client.locate(home);
+            let mut target = McpTarget {
+                name: client.name,
+                config,
+                command: None,
+                data_dir: None,
+                issue: None,
+            };
+            let entry = read_config(&target.config)
+                .and_then(|raw| client.format.inspect(raw.as_deref().unwrap_or_default()));
+            let entry = match entry {
+                Ok(Some(entry)) if entry.enabled => entry,
+                Ok(_) => return None,
+                Err(_) => {
+                    target.issue = Some("Cannot read or parse client configuration");
+                    return Some(target);
+                }
+            };
+            let command = entry.command.as_deref().map(Path::new);
+            if !matches!(
+                command.and_then(Path::file_name).and_then(|s| s.to_str()),
+                Some("capy" | "capyd")
+            ) {
+                target.issue = Some("Custom or remote MCP command, check manually");
+                return Some(target);
+            }
+            target.command = command.map(Path::to_owned);
+            target.data_dir = entry.data_dir.map(PathBuf::from);
+            let mut mcp = false;
+            let mut args = entry.args.iter().map(String::as_str);
+            while let Some(arg) = args.next() {
+                match arg {
+                    "mcp" => mcp = true,
+                    "--data-dir" => target.data_dir = args.next().map(PathBuf::from),
+                    "--config" => {
+                        args.next();
+                    }
+                    _ if arg.starts_with("--data-dir=") => {
+                        target.data_dir = Some(arg["--data-dir=".len()..].into())
+                    }
+                    _ => {}
+                }
+            }
+            if !mcp {
+                target.issue = Some("Missing mcp subcommand");
+            }
+            Some(target)
+        })
+        .collect()
+}
+
 struct Launch {
     command: String,
     args: Vec<String>,

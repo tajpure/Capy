@@ -121,7 +121,9 @@ The wizard walks through three steps:
 2. In a new TextEdit document, type `CapyCheck` followed by a harmless word of your choice. Keep the window in front for a few seconds. Switch to Terminal and run `capy search "CapyCheck" --last 15m`. Look for the TextEdit document in the results.
 3. Start a new chat in a connected client and ask “Use Capy to find the word I typed after CapyCheck in TextEdit.” Check the answer, then run `capy agents` and look for `verified` next to the client. Run `capy audit --limit 5` to inspect recent tool calls.
 
-If local search works but the assistant cannot find the document, check that queries are enabled in `capy privacy`, then restart the client and try again.
+If local search works but the assistant cannot find the document, run `capy doctor` (or `capy doctor --json`). It checks for multiple installations, compares enabled MCP commands, versions and data directories with the daemon, and checks whether AI queries are paused. It never runs commands from client configs or prompts for a password. The silent database check runs as the CLI. A separate MCP executable can have different Keychain access, so the report also shows any recorded MCP denial until a tool succeeds.
+
+MCP ships with Capy. If a client points to a development build or a version-specific Homebrew path, run `capy agents --snippet` from the installation you intend to keep. Include the same `--data-dir` and `--config` overrides if applicable. Update the client's Capy command and arguments, keeping your tool permissions. New Homebrew connections use the stable `opt` link when it points to the same executable. Reconnect the client after upgrades to load the new server. Doctor leaves client configurations unchanged.
 
 ### 4. Usage
 

@@ -15,6 +15,7 @@ clap = { version = "4.5", features = ["derive"] }
 dirs = "5.0"
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 libc = "0.2"
+memchr = "2"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
 rustc-hash = "2.0"
 serde = { version = "1.0", features = ["derive"] }
