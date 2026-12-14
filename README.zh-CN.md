@@ -6,16 +6,16 @@
 
 <p align="center"><strong>把你看到的上下文，同步给你的 AI。</strong></p>
 <p align="center">
-  <a href="./README.md">English</a> ·
-  <a href="./assets/Capy-Demo.mp4">观看演示</a> ·
-  <a href="./docs/product-guide.zh-CN.md">产品说明</a>
+  <a href="./README.md">English</a>
 </p>
 
 Capy 在 Mac 本地打通你跨窗口看过的聊天、网页与终端等等各类应用内容，将人类视角的工作上下文按需同步给任意 AI 助手。
 
-- **跨助手接续**。在 [Agent access](./docs/product-guide.zh-CN.md#支持的-mcp-客户端) 中连接 Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Copilot、OpenCode、Hermes Agent、OpenClaw 等助手；其他本地 MCP 客户端可用 `capy agents --snippet` 获取配置。
+## 核心特性
+
+- **召回人类视角上下文**。为 Agent 提供人类视角的上下文按需快速查询能力。
 - **溯源与回放**。按时间、应用和关键词找回原文，并在 Shuttle 中按时间线回放保存的画面。
-- **原生轻量**。基于 Rust 与 Apple Vision OCR 原生构建，无需云端服务，安装包仅约 4.3 MB。实测（Apple M1）下，后台守护进程在待机/非工作时段平均 CPU 约 0.02%、内存 RSS 约 9.1 MiB（单次 MCP 查询进程约 11 MiB）；5 万条加密文本记录主库约 47 MiB，配合变化检测、工作时段、Full / Balanced / Lite 模式及 `max_storage_gb` 媒体容量上限，可按需控制磁盘与后台开销。
+- **原生轻量**。基于 Rust 与 Apple Vision OCR 原生构建，体量小巧且无需云端服务；支持变化检测、工作时段、Full / Balanced / Lite 模式与媒体容量上限，保持低后台与磁盘开销。
 - **本地加密与可控授权**。数据库使用 SQLCipher 加密并由 macOS 钥匙串托管密钥，本地截图同样加密存储。新安装默认 Full 模式、截图保留 7 天，MCP 默认不分享图片；支持限定采集范围，随时暂停 AI 查询。
 
 ## 开始使用
@@ -24,11 +24,15 @@ Capy 在 Mac 本地打通你跨窗口看过的聊天、网页与终端等等各�
 
 ### 1. 安装
 
+**方式一：Homebrew**
+
 ```sh
 brew install tajpure/tap/capy
-# 或使用 npm：
-npm install -g capy-cli
-# 或使用安装脚本：
+```
+
+**方式二：安装脚本**
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
 ```
 
@@ -47,19 +51,62 @@ capy setup
 
 ### 3. 简要使用
 
-- **在 AI 助手中调用**：在已授权的助手里直接要求它通过 Capy 查找刚才的聊天、网页或终端线索，无需手动复制粘贴。
-- **在终端中使用**：
+#### 在 AI 助手中调用
+
+在已授权的 AI 客户端（如 Claude Code、Codex、Cursor 等）中，直接让助手通过 Capy 拉取刚才的聊天、网页或终端线索，无需手动复制粘贴即可跨应用继续当前任务：
+
+![在 AI 助手中调用 Capy MCP](./assets/demo-ai-assistant.png)
+
+#### 交互主界面（`capy`）
+
+不带参数运行 `capy` 打开交互主页，可一站式启停后台采集、管理 AI 客户端授权、检索历史、打开 Shuttle、查看运行状态与调整隐私和采集规则（支持方向键或数字键 `1–9` 快速跳转）：
 
 ```sh
-capy                                      # 打开交互主页（检索、授权与隐私管理）
-capy resume wechat                        # 按应用或关键词接续最近上下文
-capy search "关键词"                       # 按关键词搜索历史记录
-capy shuttle                              # 打开 Shuttle 时间线回放界面
-capy privacy pause                        # 临时暂停 AI 查询（capy stop 停止采集）
+capy
 ```
 
-- **在 Shuttle 中回放与溯源**：运行 `capy shuttle` 按时间、应用和关键词回放历史画面，并在右侧直接复制重排后的 OCR 原文。
+![Capy 交互主界面](./assets/demo-home.png)
+
+#### 接续最近上下文（`capy resume`）
+
+按应用名或主题关键词快速聚合最近相关会话，并自动关联同一任务下的其他窗口记录，配合 `capy read <编号>` 查看完整原文：
+
+```sh
+capy resume Claude
+```
+
+![capy resume 演示](./assets/demo-resume.png)
+
+#### 跨应用关键词检索（`capy search`）
+
+按关键词、应用或时间范围检索所有本地记录，直接高亮命中片段、窗口标题与网页 URL：
+
+```sh
+capy search "shipping"
+```
+
+![capy search 演示](./assets/demo-search.png)
+
+#### Shuttle 时间线回放与溯源（`capy shuttle`）
+
+运行 `capy shuttle` 打开原生时间线回放窗口，按日期、应用色带和关键词拖动浏览历史画面，并在右侧面板直接查看与复制重排后的 OCR 原文：
+
+```sh
+capy shuttle
+```
 
 ![Capy Shuttle 时间线回放与 OCR 面板预览](./assets/shuttle-preview.png)
 
-[产品说明](./docs/product-guide.zh-CN.md) · [隐私与授权](./docs/product-guide.zh-CN.md#隐私与授权) · [MCP 接口](./docs/product-guide.zh-CN.md#mcp-接口) · [GPL-3.0-only](./LICENSE)
+#### 隐私与授权管理（`capy privacy`）
+
+随时检查当前授权客户端、采集模式与过滤规则；运行 `capy privacy pause` 立即暂停所有 AI 查询（`capy privacy resume` 恢复，`capy stop` 停止本地采集）：
+
+```sh
+capy privacy pause
+```
+
+![capy privacy pause 演示](./assets/demo-privacy.png)
+
+---
+
+[产品说明](./docs/product-guide.zh-CN.md) · [安全与性能](./docs/security-and-performance.zh-CN.md) · [隐私与授权](./docs/product-guide.zh-CN.md#隐私与授权) · [MCP 接口](./docs/product-guide.zh-CN.md#mcp-接口) · [GPL-3.0-only](./LICENSE)

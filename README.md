@@ -6,16 +6,16 @@
 
 <p align="center"><strong>Sync the context you see to your AI.</strong></p>
 <p align="center">
-  <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="./assets/Capy-Demo.mp4">Watch the demo (中文)</a> ·
-  <a href="./docs/product-guide.md">Product guide</a>
+  <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 Capy connects the chats, web pages, terminal output and other app content you’ve seen across your Mac, syncing your real working context to any AI agent on demand.
 
-- **Continue across apps.** Open [Agent access](./docs/product-guide.md#supported-mcp-clients) to connect Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Copilot, OpenCode, Hermes Agent, OpenClaw and more. Run `capy agents --snippet` for other local MCP clients.
+## Features
+
+- **Recall human-perspective context.** Gives AI agents fast, on-demand search over your human-perspective working context.
 - **Check the source.** Search original text by time, app or keyword, and replay saved snapshots in Shuttle.
-- **Native and lightweight.** Built with Rust and Apple Vision OCR with no cloud backend (~4.3 MB release archive). On Apple M1, the background daemon averages ~0.02% CPU and ~9.1 MiB RSS while idle/off-hours (~11 MiB per MCP query process), and 50,000 encrypted text sessions take ~47 MiB on disk. Change detection, working hours, Full / Balanced / Lite modes and a configurable `max_storage_gb` media cap keep background and storage overhead low.
+- **Native and lightweight.** Built with Rust and Apple Vision OCR with a small native footprint and no cloud backend. Change detection, working hours, Full / Balanced / Lite modes and configurable storage caps keep background and disk overhead low.
 - **Encrypted and under your control.** The history database uses SQLCipher with keys stored in macOS Keychain, and saved screenshots are encrypted locally. New installs use Full mode with 7-day screenshot retention, and MCP image sharing is off by default. Limit capture to selected apps or pause agent access at any time.
 
 ## Get started
@@ -24,11 +24,15 @@ Requires an Apple Silicon Mac running macOS 14 or later.
 
 ### 1. Install
 
+**Option 1: Homebrew**
+
 ```sh
 brew install tajpure/tap/capy
-# or via npm:
-npm install -g capy-cli
-# or via install script:
+```
+
+**Option 2: Install script**
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
 ```
 
@@ -47,19 +51,62 @@ The wizard walks through three steps:
 
 ### 3. Quick usage
 
-- **Ask your AI assistant:** In any authorized client, ask it to use Capy to pull in context from recent chats, web pages or terminal output instead of copying and pasting.
-- **Use from the terminal:**
+#### Call Capy from your AI assistant
+
+In any authorized client (such as Claude Code, Codex or Cursor), ask it to pull recent context from chats, web pages or terminal output through Capy instead of copying and pasting:
+
+![Calling Capy MCP from an AI assistant](./assets/demo-ai-assistant.png)
+
+#### Interactive Home (`capy`)
+
+Run `capy` with no arguments to open the interactive Home menu. Start or stop capture, manage AI agent access, search history, launch Shuttle, inspect status and adjust privacy or retention settings (navigate with arrow keys or press `1–9`):
 
 ```sh
-capy                                          # Open interactive Home (search, agents, privacy)
-capy resume wechat                            # Resume recent context by app or keyword
-capy search "keyword"                         # Search saved history
-capy shuttle                                  # Open Shuttle timeline playback
-capy privacy pause                            # Pause agent queries (capy stop to stop capture)
+capy
 ```
 
-- **Replay in Shuttle:** Run `capy shuttle` to scrub saved snapshots across apps by time or keyword and inspect reflowed OCR text side by side.
+![Capy interactive Home](./assets/demo-home.png)
+
+#### Resume recent context (`capy resume`)
+
+Gather the latest matching session by app name or topic along with related cross-window records, then inspect the full text with `capy read <id>`:
+
+```sh
+capy resume Claude
+```
+
+![capy resume demo](./assets/demo-resume.png)
+
+#### Search across apps (`capy search`)
+
+Search saved local history by keyword, app or time range with highlighted snippets, window titles and URLs:
+
+```sh
+capy search "shipping"
+```
+
+![capy search demo](./assets/demo-search.png)
+
+#### Replay and inspect in Shuttle (`capy shuttle`)
+
+Run `capy shuttle` to scrub saved snapshots across apps by date, color-coded app ribbon or keyword, and copy reflowed OCR text from the inspector panel:
+
+```sh
+capy shuttle
+```
 
 ![Capy Shuttle timeline playback and OCR inspector](./assets/shuttle-preview.png)
 
-[Product guide](./docs/product-guide.md) · [Privacy and access](./docs/product-guide.md#privacy-and-access) · [MCP reference](./docs/product-guide.md#mcp-reference) · [GPL-3.0-only](./LICENSE)
+#### Privacy and access control (`capy privacy`)
+
+Review connected agents, capture mode and exclusion rules at any time. Run `capy privacy pause` to block agent queries immediately (`capy privacy resume` to re-enable, `capy stop` to stop capture):
+
+```sh
+capy privacy pause
+```
+
+![capy privacy pause demo](./assets/demo-privacy.png)
+
+---
+
+[Product guide](./docs/product-guide.md) · [Security and performance](./docs/security-and-performance.md) · [Privacy and access](./docs/product-guide.md#privacy-and-access) · [MCP reference](./docs/product-guide.md#mcp-reference) · [GPL-3.0-only](./LICENSE)
