@@ -76,7 +76,13 @@ capy setup
 
 ![Codex 中的 Capy MCP 配置和查找 Chrome 中 Shuttle 指南的提问示例](./assets/demo-ai-assistant.png)
 
-> **推荐搭配 Agent Skill**：将 [skills/capy/SKILL.md](./skills/capy/SKILL.md) 放入客户端的 Skills 目录（或把规则加入 `CLAUDE.md` / `AGENTS.md`），Agent 就能在提到跨窗口线索时主动触发 Capy、按两阶段策略检索并在改动代码前核对本地真实文件。
+**推荐搭配 Agent Skill**（[skills/capy/SKILL.md](./skills/capy/SKILL.md)）：安装后，Agent 会在你提到跨窗口线索时主动触发 Capy、按两阶段策略检索，并在改动代码前核对本地真实文件：
+
+```sh
+npx skills add tajpure/Capy
+```
+
+也可手动将 [skills/capy/SKILL.md](./skills/capy/SKILL.md) 放入客户端的 Skills 目录，或把规则加入 `CLAUDE.md` / `AGENTS.md`。
 
 #### 交互主界面（`capy`）
 

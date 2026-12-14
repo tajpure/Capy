@@ -76,7 +76,13 @@ In any authorized client (such as Claude Code, Codex or Cursor), ask it to pull 
 
 ![Codex showing the Capy MCP configuration and a prompt to find the Shuttle guide in Chrome](./assets/demo-ai-assistant.png)
 
-> **Optional Agent Skill:** Add [skills/capy/SKILL.md](./skills/capy/SKILL.md) to your client’s skills folder (or paste its rules into `CLAUDE.md` / `AGENTS.md`) so your agent proactively recalls cross-window context, uses two-stage lookup, and verifies OCR evidence against local files.
+**Optional Agent Skill** ([skills/capy/SKILL.md](./skills/capy/SKILL.md)): install it so your agent proactively recalls cross-window context, uses two-stage lookup, and verifies OCR evidence against local files:
+
+```sh
+npx skills add tajpure/Capy
+```
+
+You can also copy [skills/capy/SKILL.md](./skills/capy/SKILL.md) into your client’s skills folder manually, or paste its rules into `CLAUDE.md` / `AGENTS.md`.
 
 #### Interactive Home (`capy`)
 
