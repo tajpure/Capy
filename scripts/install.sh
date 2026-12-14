@@ -189,6 +189,8 @@ main() {
   if stop_running_daemon; then
     was_running=yes
   fi
+  # Quit stale menu bar helper so it reloads with fresh binaries & CAPY_BIN on restart
+  pkill -x CapydMenu >/dev/null 2>&1 || true
 
   atomic_install_bin "${tmp_dir}/capy" "${INSTALL_DIR}/capy"
   atomic_install_bin "${tmp_dir}/capyd" "${INSTALL_DIR}/capyd"

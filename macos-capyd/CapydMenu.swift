@@ -216,9 +216,25 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func resolveCapyBinary() -> String {
+        let fm = FileManager.default
+        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent()
+        let candidates: [String] = [
+            environment["CAPY_BIN"],
+            bundleParent.appendingPathComponent("capy").path,
+            bundleParent.deletingLastPathComponent().appendingPathComponent("bin/capy").path,
+            NSHomeDirectory() + "/.local/bin/capy",
+            "/opt/homebrew/bin/capy",
+            "/usr/local/bin/capy",
+        ].compactMap { $0 }
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        return bundleParent.appendingPathComponent("capy").path
+    }
+
     private func run(_ arguments: [String], completion: @escaping (Bool) -> Void) {
-        let bin = environment["CAPY_BIN"] ?? Bundle.main.bundleURL.deletingLastPathComponent()
-            .appendingPathComponent("capy").path
+        let bin = resolveCapyBinary()
         let task = Process()
         task.executableURL = URL(fileURLWithPath: bin)
         task.arguments = ["--data-dir", dataDirectory.path] + arguments

@@ -276,7 +276,7 @@ pub(super) fn cmd_update(
         .context("Failed to extract release archive")?;
     anyhow::ensure!(tar_status.success(), "tar extraction failed");
 
-    // 1. Gracefully stop old capyd (flushes active session)
+    // 1. Gracefully stop old capyd (flushes active session) & stale menu bar helper
     let was_running = read_running_pid(&paths.pid_file).is_some();
     if was_running {
         let _ = request_daemon_stop(&paths.pid_file);
@@ -287,6 +287,7 @@ pub(super) fn cmd_update(
             thread::sleep(Duration::from_millis(125));
         }
     }
+    let _ = Command::new("pkill").args(["-x", "CapydMenu"]).status();
 
     // 2. Atomically replace binaries & sibling app bundles
     for bin in ["capy", "capyd"] {
