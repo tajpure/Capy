@@ -13,10 +13,50 @@ pub(super) struct Palette {
     pub highlight: Style,
 }
 
+/// Whether the terminal advertises 24-bit color. Terminal.app does not.
+pub(super) fn supports_truecolor() -> bool {
+    matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"))
+        || env::var("TERM").is_ok_and(|term| term.ends_with("-direct"))
+}
+
+/// Nearest xterm-256 index (6x6x6 cube or grayscale ramp) for an RGB color.
+pub(super) fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
+    let level = |v: u8| -> u8 {
+        if v < 48 {
+            0
+        } else if v < 115 {
+            1
+        } else {
+            ((v as u16 - 35) / 40) as u8
+        }
+    };
+    let steps = [0u8, 95, 135, 175, 215, 255];
+    let (ri, gi, bi) = (level(r), level(g), level(b));
+    let cube = 16 + 36 * ri + 6 * gi + bi;
+    let dist = |a: (u8, u8, u8), c: (u8, u8, u8)| -> i32 {
+        let d = |x: u8, y: u8| (x as i32 - y as i32).pow(2);
+        d(a.0, c.0) + d(a.1, c.1) + d(a.2, c.2)
+    };
+    let cube_rgb = (steps[ri as usize], steps[gi as usize], steps[bi as usize]);
+    let avg = ((r as u16 + g as u16 + b as u16) / 3) as u8;
+    let gray_idx = if avg < 8 {
+        0
+    } else {
+        ((avg as u16 - 8) / 10).min(23) as u8
+    };
+    let gv = 8 + 10 * gray_idx;
+    if dist((r, g, b), (gv, gv, gv)) < dist((r, g, b), cube_rgb) {
+        232 + gray_idx
+    } else {
+        cube
+    }
+}
+
 pub(super) static PALETTE: LazyLock<Palette> = LazyLock::new(|| {
-    let rgb = matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"))
-        || env::var("TERM").is_ok_and(|term| term.ends_with("-direct"));
-    Palette::new(&env::var("COLORFGBG").unwrap_or_default(), rgb)
+    Palette::new(
+        &env::var("COLORFGBG").unwrap_or_default(),
+        supports_truecolor(),
+    )
 });
 
 impl Palette {

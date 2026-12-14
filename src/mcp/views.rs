@@ -1,8 +1,18 @@
 //! On-demand Shuttle views. Keep legacy reports and compact searches unchanged.
-use super::{fmt_ts, screenshot_blocks, slice_chars, text_content, CapyDb, McpConfig, ToolOutput};
+use super::{
+    capture_health, fmt_ts, screenshot_blocks, slice_chars, text_content, CapyDb, McpConfig,
+    ToolOutput,
+};
 use crate::bridge::reading_blocks;
 use crate::db::SessionDetail;
+use crate::redact::{redact_opt, redact_secrets};
 use serde_json::{json, Value};
+
+fn redact_blocks(blocks: &mut [crate::bridge::ReadingBlock]) {
+    for b in blocks {
+        b.text = redact_secrets(&b.text);
+    }
+}
 
 fn structured(data: Value) -> ToolOutput {
     // Clients that only forward text to the model receive the same object.
@@ -21,19 +31,22 @@ pub(super) fn day(db: &CapyDb, date: &str) -> Result<ToolOutput, String> {
                 "session_id": item.session_ids[0],
                 "app_name": item.app_name,
                 "source_type": item.source_type,
-                "window_title": item.window_title,
+                "window_title": redact_opt(item.window_title.as_deref()),
                 "started_at": item.start_ts,
                 "ended_at": item.end_ts,
                 "start_local": item.start_local,
                 "end_local": item.end_local,
                 "context_anchor": item.context_anchor,
-                "url": item.url,
+                "url": redact_opt(item.url.as_deref()),
             })
         })
         .collect();
+    let (capture_status, last_captured_at) = capture_health(db);
     Ok(structured(json!({
         "view": "timeline", "scope": "day", "date": overview.date,
         "total_sessions": overview.total_sessions, "sessions": sessions,
+        "capture_status": capture_status,
+        "last_captured_at": last_captured_at.map(fmt_ts),
     })))
 }
 
@@ -51,18 +64,24 @@ pub(super) fn detail(
         return Err("frame_id requires view=frame".into());
     }
     let session = &detail.session;
+    let (capture_status, last_captured_at) = capture_health(db);
     let mut data = json!({
         "view": view,
         "session_id": session.id,
         "source_type": session.source_type,
         "app_name": session.app_name,
         "app_bundle_id": session.app_bundle_id,
-        "window_title": session.window_title,
-        "url": session.url,
+        "window_title": redact_opt(session.window_title.as_deref()),
+        "url": redact_opt(session.url.as_deref()),
         "context_anchor": session.context_anchor,
         "started_at": session.started_at,
         "ended_at": session.ended_at,
+        "start_local": fmt_ts(session.started_at),
+        "end_local": fmt_ts(session.ended_at),
+        "shuttle_url": format!("capy://session/{}", session.id),
         "frame_count": detail.frames.len(),
+        "capture_status": capture_status,
+        "last_captured_at": last_captured_at.map(fmt_ts),
     });
     let mut images = detail.frames.as_slice();
     match view {
@@ -85,8 +104,9 @@ pub(super) fn detail(
             return Ok(structured(data));
         }
         Some("raw") => {
+            let redacted = redact_secrets(&session.content);
             let (text, total_chars, truncated, next_offset) =
-                slice_chars(&session.content, offset, max_chars);
+                slice_chars(&redacted, offset, max_chars);
             data["text"] = json!(text);
             if truncated {
                 data["truncated"] = json!(true);
@@ -99,13 +119,12 @@ pub(super) fn detail(
         }
         Some("session") => {
             let pane = db.chat_session_text(detail);
-            let (text, total_chars, truncated, next_offset) = slice_chars(
-                pane.as_deref().unwrap_or(&session.content),
-                offset,
-                max_chars,
-            );
-            let blocks = reading_blocks(&session.app_bundle_id, Some(&text), None)
+            let redacted = redact_secrets(pane.as_deref().unwrap_or(&session.content));
+            let (text, total_chars, truncated, next_offset) =
+                slice_chars(&redacted, offset, max_chars);
+            let mut blocks = reading_blocks(&session.app_bundle_id, Some(&text), None)
                 .map_err(|_| "Could not format session text. Try view=raw.")?;
+            redact_blocks(&mut blocks);
             data["blocks"] = json!(blocks);
             if truncated {
                 data["truncated"] = json!(true);
@@ -139,13 +158,16 @@ pub(super) fn detail(
             let boxes = db
                 .frame_ocr(session.id, frame.id)
                 .map_err(|_| unavailable)?;
-            let blocks = reading_blocks(&session.app_bundle_id, None, Some(&boxes))
+            let mut blocks = reading_blocks(&session.app_bundle_id, None, Some(&boxes))
                 .map_err(|_| unavailable)?;
+            redact_blocks(&mut blocks);
             if blocks.is_empty() {
                 return Err(unavailable.into());
             }
             data["frame_id"] = json!(frame.id);
             data["captured_at"] = json!(frame.captured_at);
+            data["shuttle_url"] =
+                json!(format!("capy://session/{}?frame={}", session.id, frame.id));
             data["blocks"] = json!(blocks);
             images = std::slice::from_ref(frame);
         }

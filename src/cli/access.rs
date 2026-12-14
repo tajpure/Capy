@@ -155,7 +155,9 @@ pub(super) fn pick_and_apply_mcp_access(
         );
     }
     if first_run {
-        println!("  Pick one AI client you use right now; you can add more anytime in Agent access.");
+        println!(
+            "  Pick one AI client you use right now; you can add more anytime in Agent access."
+        );
     } else {
         println!("  Agents may send search results to their AI provider.");
     }
@@ -311,13 +313,15 @@ pub(super) fn cmd_mcp_access(
             );
         } else {
             println!(
-                "  {} {}",
-                ui.accent_bold("Next step:"),
-                "Restart the updated AI clients, open a new chat, and ask: \"What was I just working on?\""
+                "  {} Restart the updated AI clients, open a new chat, and ask: \"What was I just working on?\"",
+                ui.accent_bold("Next step:")
             );
             for client in &result.configured {
                 if client.id == "codex" {
-                    println!("  Codex: {}", client_next_step(&client.id, &client.agent_name));
+                    println!(
+                        "  Codex: {}",
+                        client_next_step(&client.id, &client.agent_name)
+                    );
                 }
             }
         }

@@ -124,11 +124,11 @@ fn shuttle_views_over_one_stdio_connection() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["name"] == "read_session_detail")
+        .find(|t| t["name"] == "read_session")
         .unwrap();
     assert_eq!(
         tool["inputSchema"]["properties"]["view"]["enum"],
-        json!(["frame", "session", "raw", "timeline"])
+        json!(["session", "raw", "timeline", "frame"])
     );
     let day = rpc(
         "tools/call",

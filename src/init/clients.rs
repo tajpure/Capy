@@ -119,7 +119,7 @@ pub fn normalize_client_id(raw: &str) -> Option<&'static str> {
 /// Tailored single next step after writing MCP configuration for a client.
 pub fn client_next_step(id: &str, agent_name: &str) -> String {
     match id {
-        "codex" => "Restart Codex, open a new chat, and ask: \"What was I just working on?\" (or call get_timeline_overview).".into(),
+        "codex" => "Restart Codex, open a new chat, and ask: \"What was I just working on?\" (or call resume_context / query_sessions).".into(),
         "claude-code" => "Start a new Claude Code session (`claude`), then ask: \"What was I just working on?\"".into(),
         "claude-desktop" => "Quit and reopen Claude Desktop (⌘Q), then ask: \"What was I just working on?\"".into(),
         "cursor" => "Restart or reload Cursor, open Agent chat, and ask: \"What was I just working on?\"".into(),

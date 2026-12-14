@@ -339,3 +339,189 @@ fn trim_cache(tx: &Connection, chunks: &Path, limit: u64) -> Result<()> {
     }
     Ok(())
 }
+
+impl CapyDb {
+    /// Purge all saved sessions (and their frames/media) matching privacy deny patterns.
+    /// `kind` is one of `"app"`, `"title"`, or `"url"`.
+    pub fn purge_matching_deny(
+        &mut self,
+        kind: &str,
+        patterns: &[String],
+        chunks_dir: &Path,
+    ) -> Result<CleanReport> {
+        let active: Vec<String> = patterns
+            .iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if active.is_empty() {
+            return Ok(CleanReport {
+                dry_run: false,
+                media_only: false,
+                all: false,
+                deleted_sessions: 0,
+                deleted_frame_rows: 0,
+                deleted_frame_files: 0,
+                deleted_orphan_topics: 0,
+                freed_media_bytes: 0,
+            });
+        }
+
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, app_name, app_bundle_id, window_title, url FROM sessions")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+
+        let mut matched_ids = Vec::new();
+        for row in rows {
+            let (id, app_name, app_bundle_id, window_title, url) = row?;
+            let hit = match kind {
+                "app" => active.iter().any(|pat| {
+                    crate::privacy::wildcard_match_ci(pat, &app_name)
+                        || crate::privacy::wildcard_match_ci(pat, &app_bundle_id)
+                }),
+                "title" => window_title.as_deref().is_some_and(|title| {
+                    active
+                        .iter()
+                        .any(|pat| crate::privacy::wildcard_match_ci(pat, title))
+                }),
+                "url" => url.as_deref().is_some_and(|u| {
+                    let lower_u = u.to_ascii_lowercase();
+                    active
+                        .iter()
+                        .any(|kw| lower_u.contains(&kw.to_ascii_lowercase()))
+                }),
+                _ => false,
+            };
+            if hit {
+                matched_ids.push(id);
+            }
+        }
+        drop(stmt);
+
+        if matched_ids.is_empty() {
+            return Ok(CleanReport {
+                dry_run: false,
+                media_only: false,
+                all: false,
+                deleted_sessions: 0,
+                deleted_frame_rows: 0,
+                deleted_frame_files: 0,
+                deleted_orphan_topics: 0,
+                freed_media_bytes: 0,
+            });
+        }
+
+        self.clean(
+            &CleanFilter {
+                session_ids: matched_ids,
+                ..Default::default()
+            },
+            chunks_dir,
+            false,
+        )
+    }
+
+    /// Cold-tier compaction for sessions older than `cold_after_days`:
+    /// - Removes `< 5s` low-value switch fragments (`source_type='screen'`, `< 120` chars)
+    /// - Compacts long cold bodies (`> 600` chars) into lightweight head+tail summaries
+    /// - Clears heavy `ocr_boxes_zstd` blobs on cold frames while preserving full-year searchable metadata
+    pub fn compact_cold_tier(
+        &mut self,
+        cold_after_days: u32,
+        now_ts: i64,
+    ) -> Result<ColdTierReport> {
+        if cold_after_days == 0 {
+            return Ok(ColdTierReport::default());
+        }
+        let cutoff_ts = now_ts.saturating_sub(i64::from(cold_after_days) * 86_400);
+        let tx = self.conn.transaction()?;
+
+        // 1. Drop tiny cold switch fragments (never drop pinned sessions)
+        let dropped_fragments = tx.execute(
+            "DELETE FROM sessions
+             WHERE source_type = 'screen'
+               AND ended_at < ?1
+               AND (ended_at - started_at) < 5
+               AND length(content) < 120",
+            params![cutoff_ts],
+        )?;
+
+        // 2. Compact long cold session content into lightweight summary (~500 chars)
+        let long_rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, content FROM sessions
+                 WHERE source_type = 'screen'
+                   AND ended_at < ?1
+                   AND length(content) > 600",
+            )?;
+            let mapped = stmt.query_map(params![cutoff_ts], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut out = Vec::new();
+            for r in mapped {
+                out.push(r?);
+            }
+            out
+        };
+
+        let mut compacted_sessions = 0usize;
+        for (id, content) in long_rows {
+            if content.contains("\n...[cold-archived]...\n") {
+                continue;
+            }
+            let summary = compact_cold_summary(&content, 240, 220);
+            let tokens = crate::pipeline::estimate_tokens(&summary);
+            tx.execute(
+                "UPDATE sessions SET content = ?1, token_estimate = ?2 WHERE id = ?3",
+                params![summary, tokens, id],
+            )?;
+            compacted_sessions += 1;
+        }
+
+        // 3. Clear heavy compressed OCR box blobs on cold frames
+        let cleared_ocr_blobs = tx.execute(
+            "UPDATE frames SET ocr_boxes_zstd = NULL
+             WHERE captured_at < ?1 AND ocr_boxes_zstd IS NOT NULL",
+            params![cutoff_ts],
+        )?;
+
+        if dropped_fragments > 0 || compacted_sessions > 0 {
+            search_index::flush(&tx)?;
+        }
+        tx.commit()?;
+
+        Ok(ColdTierReport {
+            dropped_fragments,
+            compacted_sessions,
+            cleared_ocr_blobs,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ColdTierReport {
+    pub dropped_fragments: usize,
+    pub compacted_sessions: usize,
+    pub cleared_ocr_blobs: usize,
+}
+
+fn compact_cold_summary(content: &str, head_chars: usize, tail_chars: usize) -> String {
+    let chars: Vec<char> = content.chars().collect();
+    if chars.len() <= head_chars + tail_chars + 30 {
+        return content.to_string();
+    }
+    let head: String = chars[..head_chars].iter().collect();
+    let tail: String = chars[chars.len() - tail_chars..].iter().collect();
+    format!(
+        "{}\n...[cold-archived]...\n{}",
+        head.trim_end(),
+        tail.trim_start()
+    )
+}

@@ -77,12 +77,18 @@ impl<'a> ResumeQuery<'a> {
     ) -> Result<ResumeBundle> {
         match self.app {
             Some(app) => db.resume_from(app, self.topic, days, window, now),
+            None if self.topic.is_empty() => {
+                db.resume_recent_focus(None, window.unwrap_or(10), None, now)
+            }
             None => db.resume_context(self.topic, days, window.unwrap_or(10), now),
         }
     }
 
     pub fn description(&self, bundle: &ResumeBundle) -> String {
         let Some(app) = self.app else {
+            if self.topic.is_empty() {
+                return "Recent focus".to_string();
+            }
             return format!("Topic · {}", self.topic);
         };
         let mut label = format!("App · {app}");

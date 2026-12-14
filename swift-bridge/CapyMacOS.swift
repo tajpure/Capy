@@ -1111,6 +1111,27 @@ private func findKeychainDbKey(
     return (status, nil)
 }
 
+/// Removes the Capy database key from the login keychain.
+/// Returns an OSStatus: 0 on success, -25300 (errSecItemNotFound) when absent.
+@_cdecl("capy_macos_delete_db_key")
+public func capy_macos_delete_db_key(
+    _ servicePtr: UnsafePointer<CChar>?,
+    _ accountPtr: UnsafePointer<CChar>?
+) -> Int32 {
+    guard let sPtr = servicePtr, let aPtr = accountPtr else { return Int32(errSecParam) }
+    let service = String(cString: sPtr)
+    let account = String(cString: aPtr)
+    if service.isEmpty || account.isEmpty { return Int32(errSecParam) }
+    dbKeychainLock.lock()
+    defer { dbKeychainLock.unlock() }
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account
+    ]
+    return Int32(SecItemDelete(query as CFDictionary))
+}
+
 @_cdecl("capy_macos_get_or_create_db_key")
 public func capy_macos_get_or_create_db_key(
     _ servicePtr: UnsafePointer<CChar>?,

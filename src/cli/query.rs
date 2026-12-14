@@ -1,9 +1,10 @@
+use crate::cli::args::{TimelineSortArg, TimelineViewArg};
 use crate::cli::fmt_local_ts;
 use crate::cli::resume::ResumeQuery;
 use anyhow::{anyhow, Result};
 use capy::config::{parse_duration_secs, CapyPaths};
 use capy::daemon::request_daemon_flush;
-use capy::db::CapyDb;
+use capy::db::{CapyDb, TimelineQuery};
 use capy::mcp::format_resume_bundle_markdown;
 use capy::ui::{fmt_int, Theme};
 use chrono::Local;
@@ -103,7 +104,17 @@ pub(super) fn cmd_search(
     Ok(())
 }
 
-pub(super) fn cmd_timeline(paths: &CapyPaths, date: Option<&str>, as_json: bool) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cmd_timeline(
+    paths: &CapyPaths,
+    date: Option<&str>,
+    last: Option<&str>,
+    app: Option<&str>,
+    view: TimelineViewArg,
+    sort: Option<TimelineSortArg>,
+    limit: Option<usize>,
+    as_json: bool,
+) -> Result<()> {
     if !as_json && !paths.db_file.try_exists()? {
         println!("No saved history yet. Run capy setup to choose what to capture.");
         return Ok(());
@@ -113,10 +124,41 @@ pub(super) fn cmd_timeline(paths: &CapyPaths, date: Option<&str>, as_json: bool)
     if let Ok(cfg) = paths.effective_config() {
         db.set_synonym_groups(cfg.search.synonym_groups);
     }
+    let now_ts = Local::now().timestamp();
     let today = Local::now().format("%Y-%m-%d").to_string();
-    let target_date = date.unwrap_or(&today);
 
-    let overview = db.get_timeline_overview(target_date)?;
+    let (resolved_date, since_ts) = if let Some(last_str) = last {
+        let since = if last_str.eq_ignore_ascii_case("all") {
+            None
+        } else {
+            let secs = parse_duration_secs(last_str)?;
+            Some(now_ts.saturating_sub(secs))
+        };
+        (None, since)
+    } else {
+        (Some(date.unwrap_or(&today)), None)
+    };
+
+    let merge_adjacent = view == TimelineViewArg::Summary;
+    let recent_first = match sort {
+        Some(TimelineSortArg::Recent) => true,
+        Some(TimelineSortArg::Chronological) => false,
+        None => last.is_some(),
+    };
+    let effective_limit = limit.or_else(|| last.map(|_| 50));
+
+    let overview = db.query_timeline(
+        &TimelineQuery {
+            date: resolved_date,
+            since_ts,
+            app,
+            merge_adjacent,
+            recent_first,
+            limit: effective_limit,
+            include_preview: !merge_adjacent,
+        },
+        now_ts,
+    )?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&overview)?);
         return Ok(());
@@ -134,7 +176,7 @@ pub(super) fn cmd_timeline(paths: &CapyPaths, date: Option<&str>, as_json: bool)
         ),
     );
     if overview.items.is_empty() {
-        println!("  {}", ui.dim("No activity recorded on this date."));
+        println!("  {}", ui.dim("No activity recorded in this window."));
         return Ok(());
     }
     for item in &overview.items {
@@ -151,6 +193,9 @@ pub(super) fn cmd_timeline(paths: &CapyPaths, date: Option<&str>, as_json: bool)
             ui.bold(&app_col),
             ui.dim(title)
         );
+        if let Some(preview) = item.preview.as_deref().filter(|p| !p.is_empty()) {
+            println!("    {}", ui.dim(preview));
+        }
     }
     Ok(())
 }
@@ -292,6 +337,165 @@ pub(super) fn cmd_resume(
     }
     if let Some(last) = previews.first() {
         println!("\n  Read full session · capy read {}", last.id);
+    }
+    Ok(())
+}
+
+pub(super) fn cmd_pin(
+    paths: &CapyPaths,
+    note: Option<&str>,
+    session_id: Option<i64>,
+    as_json: bool,
+) -> Result<()> {
+    request_daemon_flush(&paths.pid_file);
+    paths.ensure_dirs()?;
+    let mut db = CapyDb::open(&paths.db_file)?;
+    let now = Local::now().timestamp();
+
+    let linked = if let Some(sid) = session_id {
+        db.read_session_detail(sid)?
+            .map(|d| d.session)
+            .ok_or_else(|| anyhow!("Session #{sid} not found"))?
+            .into()
+    } else {
+        db.search_sessions("", None, None, 1, 160)?
+            .into_iter()
+            .next()
+            .and_then(|h| db.read_session_detail(h.session_id).ok().flatten())
+            .map(|d| d.session)
+    };
+
+    let clean_note = note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(capy::redact::redact_secrets);
+
+    if clean_note.is_none() && linked.is_none() {
+        return Err(anyhow!(
+            "Nothing to pin yet. Provide a note (e.g. `capy pin \"check OAuth timeout\"`) or record a session first."
+        ));
+    }
+
+    let (app_bundle_id, app_name, window_title, url, context_anchor, content) =
+        match (clean_note, linked) {
+            (Some(n), Some(ref s)) => (
+                s.app_bundle_id.clone(),
+                s.app_name.clone(),
+                Some(format!(
+                    "[PIN] {}",
+                    s.window_title.as_deref().unwrap_or(&s.app_name)
+                )),
+                s.url.clone(),
+                s.context_anchor
+                    .clone()
+                    .or_else(|| Some("pin:bookmark".into())),
+                format!(
+                    "[Pinned Note] {n}\n[Linked Session #{} | {}]\n{}",
+                    s.id,
+                    s.app_name,
+                    s.content.chars().take(600).collect::<String>()
+                ),
+            ),
+            (Some(n), None) => (
+                "com.capy.pin".into(),
+                "Capy Pin".into(),
+                Some("[PIN] Bookmark".into()),
+                None,
+                Some("pin:bookmark".into()),
+                format!("[Pinned Note] {n}"),
+            ),
+            (None, Some(ref s)) => (
+                s.app_bundle_id.clone(),
+                s.app_name.clone(),
+                Some(format!(
+                    "[PIN] {}",
+                    s.window_title.as_deref().unwrap_or(&s.app_name)
+                )),
+                s.url.clone(),
+                s.context_anchor
+                    .clone()
+                    .or_else(|| Some("pin:bookmark".into())),
+                format!(
+                    "[Pinned Session #{} | {}]\n{}",
+                    s.id,
+                    s.app_name,
+                    s.content.chars().take(800).collect::<String>()
+                ),
+            ),
+            (None, None) => unreachable!(),
+        };
+
+    let new_pin = capy::db::NewSession {
+        source_type: "pin".into(),
+        app_bundle_id,
+        app_name: app_name.clone(),
+        window_title: window_title.clone(),
+        url,
+        context_anchor,
+        token_estimate: capy::pipeline::estimate_tokens(&content),
+        content,
+        started_at: now,
+        ended_at: now,
+    };
+    let pin_id = db.insert_session_with_frames(&new_pin, &[])?;
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "session_id": pin_id,
+                "app": app_name,
+                "window_title": window_title,
+                "shuttle_url": format!("capy://session/{pin_id}"),
+            }))?
+        );
+        return Ok(());
+    }
+
+    let ui = Theme::detect();
+    println!(
+        "{}  Pinned memory {} {}",
+        ui.green("✓"),
+        ui.accent_bold(&format!("#{pin_id}")),
+        ui.dim(&format!(
+            "({} · capy://session/{pin_id})",
+            window_title.as_deref().unwrap_or(&app_name)
+        ))
+    );
+    Ok(())
+}
+
+pub(super) fn cmd_audit(paths: &CapyPaths, limit: usize, as_json: bool) -> Result<()> {
+    let entries = capy::mcp::read_mcp_audit(&paths.db_file, limit);
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&entries)?);
+        return Ok(());
+    }
+    let ui = Theme::detect();
+    ui.print_header(
+        "MCP Audit",
+        &format!(
+            "{} recent {}",
+            entries.len(),
+            if entries.len() == 1 { "call" } else { "calls" }
+        ),
+    );
+    if entries.is_empty() {
+        println!("  {}", ui.dim("No MCP client reads recorded yet."));
+        return Ok(());
+    }
+    for e in &entries {
+        let status = if e.ok { ui.green("✓") } else { ui.red("✗") };
+        let target = e.target.as_deref().unwrap_or("—");
+        println!(
+            "  {}  {}  {:<18}  {:<16}  {}",
+            status,
+            ui.dim(&fmt_local_ts(e.ts)),
+            ui.bold(&e.client),
+            ui.cyan(&e.tool),
+            ui.dim(target)
+        );
     }
     Ok(())
 }

@@ -271,33 +271,49 @@ pub(super) fn deny_list(paths: &CapyPaths, action: Option<DenyListAction>) -> Re
         DenyListAction::Add {
             kind,
             patterns,
+            purge,
             json: as_json,
         } => {
             let (guard, mut config) = paths.edit_preferences()?;
-            let (label, list) = match kind {
-                DenyKind::App => ("deny_apps", &mut config.deny_apps),
-                DenyKind::Title => ("deny_window_titles", &mut config.deny_window_titles),
-                DenyKind::Url => ("deny_url_keywords", &mut config.deny_url_keywords),
+            let (label, kind_str, list) = match kind {
+                DenyKind::App => ("deny_apps", "app", &mut config.deny_apps),
+                DenyKind::Title => (
+                    "deny_window_titles",
+                    "title",
+                    &mut config.deny_window_titles,
+                ),
+                DenyKind::Url => ("deny_url_keywords", "url", &mut config.deny_url_keywords),
             };
             let added = add_patterns_ci(list, &patterns);
             let total = list.len();
             let (daemon_reloaded, _) =
                 save_and_reload_config(guard, paths, &config, config.retention_days)?;
+
+            let purged_report = if purge && paths.db_file.exists() {
+                let _maint = capy::maintenance::Maintenance::enter(paths)?;
+                let mut db = capy::db::CapyDb::open(&paths.db_file)?;
+                Some(db.purge_matching_deny(kind_str, &patterns, &paths.chunks_dir)?)
+            } else {
+                None
+            };
+
             if as_json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "field": label,
-                        "added": added,
-                        "items": match kind {
-                            DenyKind::App => &config.deny_apps,
-                            DenyKind::Title => &config.deny_window_titles,
-                            DenyKind::Url => &config.deny_url_keywords,
-                        },
-                        "daemon_reloaded": daemon_reloaded,
-                    }))?
-                );
+                let mut payload = json!({
+                    "ok": true,
+                    "field": label,
+                    "added": added,
+                    "items": match kind {
+                        DenyKind::App => &config.deny_apps,
+                        DenyKind::Title => &config.deny_window_titles,
+                        DenyKind::Url => &config.deny_url_keywords,
+                    },
+                    "daemon_reloaded": daemon_reloaded,
+                });
+                if let Some(ref rep) = purged_report {
+                    payload["purged_sessions"] = json!(rep.deleted_sessions);
+                    payload["purged_frame_files"] = json!(rep.deleted_frame_files);
+                }
+                println!("{}", serde_json::to_string_pretty(&payload)?);
                 return Ok(());
             }
             let ui = Theme::detect();
@@ -309,6 +325,14 @@ pub(super) fn deny_list(paths: &CapyPaths, action: Option<DenyListAction>) -> Re
             );
             if daemon_reloaded {
                 println!("   {}", ui.dim("Hot-reloaded running capyd"));
+            }
+            if let Some(rep) = purged_report {
+                println!(
+                    "   {} Purged {} matching sessions ({} frame files)",
+                    ui.green("✓"),
+                    ui.bold(&rep.deleted_sessions.to_string()),
+                    rep.deleted_frame_files
+                );
             }
             Ok(())
         }

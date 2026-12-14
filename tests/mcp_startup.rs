@@ -38,12 +38,8 @@ fn codex_can_discover_tools_before_unlock_and_retry_in_the_same_process() {
     assert_eq!(init["protocolVersion"], "2025-11-25");
     let tools = rpc(2, "tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
-    for name in [
-        "get_timeline_overview",
-        "search_memory",
-        "resume_context",
-        "read_session_detail",
-    ] {
+    assert_eq!(tools.len(), 3);
+    for name in ["resume_context", "query_sessions", "read_session"] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert_eq!(tool["annotations"]["openWorldHint"], false);

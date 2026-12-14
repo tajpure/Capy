@@ -8,6 +8,8 @@ mod onboarding;
 mod query;
 mod resume;
 mod shuttle;
+mod uninstall;
+mod update;
 use crate::cli::args::{Cli, Commands};
 use access::{cmd_agents, cmd_mcp_access};
 use anyhow::Result;
@@ -20,9 +22,10 @@ use clap::{CommandFactory, Parser};
 use config::cmd_config;
 use daemon::{cmd_start, cmd_status, cmd_stop, resolve_sibling_capyd};
 use data::{cmd_burn, cmd_clean, cmd_export, cmd_import, local_midnight};
-use query::{cmd_read, cmd_resume, cmd_search, cmd_timeline};
+use query::{cmd_audit, cmd_pin, cmd_read, cmd_resume, cmd_search, cmd_timeline};
 use shuttle::{cmd_shuttle, cmd_shuttle_export};
 use std::io::{self, IsTerminal, Write};
+use uninstall::cmd_uninstall;
 
 pub(super) fn run() -> Result<()> {
     let cli = Cli::parse();
@@ -52,6 +55,14 @@ pub(super) fn run() -> Result<()> {
             request_permissions,
         ),
         Commands::Stop => cmd_stop(&paths),
+        Commands::Update { check, json } => update::cmd_update(
+            &paths,
+            cli.config.as_deref(),
+            cli.data_dir.as_deref(),
+            check,
+            json,
+        ),
+        Commands::Uninstall(args) => cmd_uninstall(&paths, args),
         Commands::Status { json } => cmd_status(&paths, json),
         Commands::Agents { json, snippet } => cmd_agents(
             json,
@@ -66,7 +77,24 @@ pub(super) fn run() -> Result<()> {
             limit,
             json,
         } => cmd_search(&paths, &query, &last, app.as_deref(), limit, json),
-        Commands::Timeline { date, json } => cmd_timeline(&paths, date.as_deref(), json),
+        Commands::Timeline {
+            date,
+            last,
+            app,
+            view,
+            sort,
+            limit,
+            json,
+        } => cmd_timeline(
+            &paths,
+            date.as_deref(),
+            last.as_deref(),
+            app.as_deref(),
+            view,
+            sort,
+            limit,
+            json,
+        ),
         Commands::Read { session_id, json } => cmd_read(&paths, session_id, json),
         Commands::Burn { last, json } => cmd_burn(&paths, &last, json),
         Commands::Export(args) => cmd_export(&paths, args),
@@ -114,7 +142,13 @@ pub(super) fn run() -> Result<()> {
             lookback_days,
             json,
         ),
-        Commands::Shuttle => cmd_shuttle(&paths),
+        Commands::Shuttle { session, frame } => cmd_shuttle(&paths, session, frame),
+        Commands::Pin {
+            note,
+            session,
+            json,
+        } => cmd_pin(&paths, note.as_deref(), session, json),
+        Commands::Audit { limit, json } => cmd_audit(&paths, limit, json),
         Commands::Mode(args) => config::mode::run(&paths, args),
         Commands::Config { action } => cmd_config(&paths, action),
         Commands::ShuttleExport { action } => cmd_shuttle_export(&paths, action),

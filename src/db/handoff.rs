@@ -42,6 +42,18 @@ impl CapyDb {
         window_minutes: impl Into<Option<u32>>,
         now_ts: i64,
     ) -> Result<ResumeBundle> {
+        let since = now_ts - i64::from(lookback_days.max(1)) * 86400;
+        self.resume_from_since(source, topic, since, window_minutes, now_ts)
+    }
+
+    pub fn resume_from_since(
+        &self,
+        source: &str,
+        topic: &str,
+        since: i64,
+        window_minutes: impl Into<Option<u32>>,
+        now_ts: i64,
+    ) -> Result<ResumeBundle> {
         let source = source.trim();
         let topic = topic.trim();
         anyhow::ensure!(
@@ -49,7 +61,6 @@ impl CapyDb {
             "Specify a source app"
         );
         anyhow::ensure!(!topic.contains('\0'), "Invalid topic");
-        let since = now_ts - i64::from(lookback_days.max(1)) * 86400;
         let name = source.to_ascii_lowercase();
         let (alias, browser, terminal) = source_aliases(&name).unwrap_or_default();
         // The source constraint is applied BEFORE the row limit. A later chat asking

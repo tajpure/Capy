@@ -397,10 +397,87 @@ impl Default for FuzzyLineDeduplicator {
     }
 }
 
-/// Sort OCR boxes in top-to-bottom, left-to-right reading order and extract clean text lines.
+/// Sort OCR boxes in reading order, clustering multi-column layouts (left sidebar / main body /
+/// right inspector) by vertical whitespace gutters so columns never interleave row-by-row.
 pub fn boxes_to_ordered_lines(boxes: &[OcrBox]) -> Vec<String> {
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+
+    let valid_for_columns = boxes.len() >= 6
+        && boxes
+            .iter()
+            .filter(|b| {
+                b.x.is_finite()
+                    && b.y.is_finite()
+                    && b.w.is_finite()
+                    && b.h.is_finite()
+                    && b.w > 0.0
+                    && b.x >= 0.0
+                    && b.x <= 1.0
+            })
+            .count()
+            >= 6;
+
+    if valid_for_columns {
+        if let Some((left_cut, right_cut)) = detect_column_gutters(boxes) {
+            let mut top_headers: Vec<&OcrBox> = Vec::new();
+            let mut left_col: Vec<&OcrBox> = Vec::new();
+            let mut main_col: Vec<&OcrBox> = Vec::new();
+            let mut right_col: Vec<&OcrBox> = Vec::new();
+
+            for b in boxes {
+                let x0 = if b.x.is_finite() {
+                    b.x.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let w = if b.w.is_finite() && b.w > 0.0 {
+                    b.w
+                } else {
+                    0.0
+                };
+                let x1 = (x0 + w).min(1.0);
+
+                let spans_left = left_cut.is_some_and(|cut| x0 < cut && x1 > cut);
+                let spans_right = right_cut.is_some_and(|cut| x0 < cut && x1 > cut);
+
+                if spans_left || spans_right || w >= 0.65 {
+                    top_headers.push(b);
+                } else if left_cut.is_some_and(|cut| x1 <= cut) {
+                    left_col.push(b);
+                } else if right_cut.is_some_and(|cut| x0 >= cut) {
+                    right_col.push(b);
+                } else {
+                    main_col.push(b);
+                }
+            }
+
+            let mut lines = Vec::with_capacity(boxes.len());
+            // Emit full-width headers, then main body first, then sidebars so main content
+            // stays contiguous and high-priority without interleaving.
+            for group in [
+                &mut top_headers,
+                &mut main_col,
+                &mut left_col,
+                &mut right_col,
+            ] {
+                if !group.is_empty() {
+                    emit_sorted_region(group, &mut lines);
+                }
+            }
+            return lines;
+        }
+    }
+
     let mut sorted: Vec<&OcrBox> = boxes.iter().collect();
-    sorted.sort_by(|a, b| {
+    let mut lines = Vec::with_capacity(sorted.len());
+    emit_sorted_region(&mut sorted, &mut lines);
+    lines
+}
+
+fn emit_sorted_region(group: &mut Vec<&OcrBox>, out: &mut Vec<String>) {
+    group.sort_by(|a, b| {
         // Band boxes within 1.5% vertical screen height onto the same horizontal reading line
         let ya = if a.y.is_finite() { a.y } else { 0.0 };
         let yb = if b.y.is_finite() { b.y } else { 0.0 };
@@ -408,17 +485,117 @@ pub fn boxes_to_ordered_lines(boxes: &[OcrBox]) -> Vec<String> {
         let band_b = (yb / 0.015).round() as i32;
         band_a.cmp(&band_b).then_with(|| a.x.total_cmp(&b.x))
     });
-
-    let mut lines = Vec::with_capacity(sorted.len());
-    for b in sorted {
+    for b in group.iter() {
         for sub in b.text.lines() {
             let trimmed = sub.trim();
             if !trimmed.is_empty() {
-                lines.push(trimmed.to_string());
+                out.push(trimmed.to_string());
             }
         }
     }
-    lines
+}
+
+/// Detect vertical whitespace gutters separating a left sidebar (`x in 0.12..=0.34`)
+/// and/or right rail (`x in 0.64..=0.88`) from the main content region.
+fn detect_column_gutters(boxes: &[OcrBox]) -> Option<(Option<f32>, Option<f32>)> {
+    let mut coverage = [0u32; 100];
+    let mut narrow_boxes: Vec<(f32, f32)> = Vec::new();
+    for b in boxes {
+        if !b.x.is_finite() || !b.w.is_finite() || b.w <= 0.0 || b.w >= 0.65 {
+            continue;
+        }
+        let x0 = b.x.clamp(0.0, 0.999);
+        let x1 = (x0 + b.w).clamp(x0, 1.0);
+        narrow_boxes.push((x0, x1));
+        let lo = (x0 * 100.0).floor() as usize;
+        let hi = ((x1 * 100.0).ceil() as usize).min(100);
+        for slot in &mut coverage[lo..hi] {
+            *slot += 1;
+        }
+    }
+    if narrow_boxes.len() < 6 {
+        return None;
+    }
+
+    let find_gutter = |lo_bin: usize, hi_bin: usize| -> Option<f32> {
+        let mut best: Option<(usize, usize)> = None;
+        let mut cur_start: Option<usize> = None;
+        for (idx, &cnt) in coverage.iter().enumerate().take(hi_bin + 1).skip(lo_bin) {
+            if cnt == 0 {
+                cur_start.get_or_insert(idx);
+            } else if let Some(s) = cur_start.take() {
+                let width = idx - s;
+                if width >= 2 && best.is_none_or(|(_, bw)| width > bw) {
+                    best = Some((s, width));
+                }
+            }
+        }
+        if let Some(s) = cur_start {
+            let width = (hi_bin + 1) - s;
+            if width >= 2 && best.is_none_or(|(_, bw)| width > bw) {
+                best = Some((s, width));
+            }
+        }
+        let (start, width) = best?;
+        let cut = (start as f32 + width as f32 / 2.0) / 100.0;
+        let left_count = narrow_boxes.iter().filter(|&&(_, x1)| x1 <= cut).count();
+        let right_count = narrow_boxes.iter().filter(|&&(x0, _)| x0 >= cut).count();
+        (left_count >= 3 && right_count >= 3).then_some(cut)
+    };
+
+    let left_cut = find_gutter(12, 34);
+    let right_cut = find_gutter(64, 88);
+    if left_cut.is_some() || right_cut.is_some() {
+        Some((left_cut, right_cut))
+    } else {
+        None
+    }
+}
+
+fn is_browser_bundle(bundle_id: &str) -> bool {
+    let lower = bundle_id.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "com.google.chrome"
+            | "com.apple.safari"
+            | "company.thebrowser.browser"
+            | "com.brave.browser"
+            | "com.microsoft.edgemac"
+            | "org.mozilla.firefox"
+            | "com.vivaldi.vivaldi"
+            | "com.operasoftware.opera"
+    ) || lower.contains("chrome")
+        || lower.contains("safari")
+        || lower.contains("firefox")
+        || lower.contains("brave")
+}
+
+/// Drop fixed browser tab/address/bookmark chrome at the top of the screen (`y + h <= 0.085`)
+/// when the frame has substantial main page content below it.
+fn strip_browser_top_chrome(app_bundle_id: &str, boxes: &[OcrBox]) -> Vec<OcrBox> {
+    if !is_browser_bundle(app_bundle_id) {
+        return boxes.to_vec();
+    }
+    let body_count = boxes
+        .iter()
+        .filter(|b| b.y.is_finite() && b.y >= 0.085)
+        .count();
+    if body_count < 4 {
+        return boxes.to_vec();
+    }
+    boxes
+        .iter()
+        .filter(|b| {
+            let y = if b.y.is_finite() { b.y } else { 0.0 };
+            let h = if b.h.is_finite() && b.h > 0.0 {
+                b.h
+            } else {
+                0.0
+            };
+            (y + h) > 0.085
+        })
+        .cloned()
+        .collect()
 }
 
 // ============================================================================
@@ -521,16 +698,17 @@ impl CleaningPipeline {
             }
         }
 
-        // L2: Strip persistent spatial UI chrome for this app
+        // L2: Strip persistent spatial UI chrome and browser top bookmark/tab bars
         let ordered_lines = if let Some(text) = visible_text {
             text.lines().map(str::to_owned).collect()
         } else {
-            let boxes = self.l2_filter.filter_boxes(app_bundle_id, raw_boxes);
+            let denoised_raw = strip_browser_top_chrome(app_bundle_id, raw_boxes);
+            let boxes = self.l2_filter.filter_boxes(app_bundle_id, &denoised_raw);
             // Spatial history spans visits. Identical text at the same
             // coordinates may be a document reopened after a pause. Never
             // let that heuristic erase the only evidence of a new visit.
             if self.active.is_none() && boxes.is_empty() {
-                boxes_to_ordered_lines(raw_boxes)
+                boxes_to_ordered_lines(&denoised_raw)
             } else {
                 boxes_to_ordered_lines(&boxes)
             }
@@ -638,18 +816,86 @@ impl Default for CleaningPipeline {
 
 impl ActiveBuffer {
     fn session(&self) -> NewSession {
-        let content = self.lines.join("\n");
+        let content = crate::redact::redact_secrets(&self.lines.join("\n"));
         NewSession {
             source_type: "screen".into(),
             app_bundle_id: self.key.app_bundle_id.clone(),
             app_name: self.app_name.clone(),
-            window_title: self.window_title.clone(),
-            url: self.url.clone(),
+            window_title: self
+                .window_title
+                .as_deref()
+                .map(crate::redact::redact_secrets),
+            url: self.url.as_deref().map(crate::redact::redact_secrets),
             context_anchor: self.context_anchor.clone(),
             token_estimate: estimate_tokens(&content),
             content,
             started_at: self.started_at,
             ended_at: self.last_updated_at.max(self.started_at),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_box(text: &str, x: f32, y: f32, w: f32, h: f32) -> OcrBox {
+        OcrBox {
+            text: text.to_string(),
+            x,
+            y,
+            w,
+            h,
+            confidence: 0.95,
+        }
+    }
+
+    #[test]
+    fn three_column_layout_reflows_without_interleaving() {
+        let boxes = vec![
+            // Left nav column (x = 0.02..0.16)
+            mk_box("NAV-1 Inbox", 0.02, 0.20, 0.12, 0.03),
+            mk_box("NAV-2 Issues", 0.02, 0.26, 0.12, 0.03),
+            mk_box("NAV-3 Cycles", 0.02, 0.32, 0.12, 0.03),
+            // Center main content (x = 0.28..0.66)
+            mk_box("BODY-1 Title: Fix OAuth timeout", 0.28, 0.20, 0.35, 0.03),
+            mk_box("BODY-2 Root cause is stale token", 0.28, 0.26, 0.35, 0.03),
+            mk_box("BODY-3 Proposed patch ready", 0.28, 0.32, 0.35, 0.03),
+            // Right properties rail (x = 0.78..0.95)
+            mk_box("PROP-1 Status: In Progress", 0.78, 0.20, 0.16, 0.03),
+            mk_box("PROP-2 Priority: High", 0.78, 0.26, 0.16, 0.03),
+            mk_box("PROP-3 Assignee: Alex", 0.78, 0.32, 0.16, 0.03),
+        ];
+
+        let lines = boxes_to_ordered_lines(&boxes);
+        // Main body lines must appear contiguously first, then left nav, then right properties
+        assert_eq!(
+            lines,
+            vec![
+                "BODY-1 Title: Fix OAuth timeout",
+                "BODY-2 Root cause is stale token",
+                "BODY-3 Proposed patch ready",
+                "NAV-1 Inbox",
+                "NAV-2 Issues",
+                "NAV-3 Cycles",
+                "PROP-1 Status: In Progress",
+                "PROP-2 Priority: High",
+                "PROP-3 Assignee: Alex",
+            ]
+        );
+    }
+
+    #[test]
+    fn browser_top_chrome_is_stripped_when_body_exists() {
+        let boxes = vec![
+            mk_box("Bookmarks Bar GitHub Jira", 0.05, 0.04, 0.40, 0.02),
+            mk_box("Body Line 1", 0.10, 0.20, 0.50, 0.03),
+            mk_box("Body Line 2", 0.10, 0.26, 0.50, 0.03),
+            mk_box("Body Line 3", 0.10, 0.32, 0.50, 0.03),
+            mk_box("Body Line 4", 0.10, 0.38, 0.50, 0.03),
+        ];
+        let filtered = strip_browser_top_chrome("com.google.Chrome", &boxes);
+        assert_eq!(filtered.len(), 4);
+        assert!(filtered.iter().all(|b| !b.text.contains("Bookmarks")));
     }
 }

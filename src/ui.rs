@@ -213,9 +213,28 @@ impl Theme {
     ///
     /// Returns an empty `Vec` when color output is disabled (piped / `NO_COLOR`).
     pub fn render_logo_lines(&self) -> Vec<String> {
+        self.render_logo(palette::supports_truecolor())
+    }
+
+    /// Falls back to xterm-256 colors when `truecolor` is false (e.g. macOS Terminal.app).
+    fn render_logo(&self, truecolor: bool) -> Vec<String> {
         if !self.color {
             return Vec::new();
         }
+        let fg = |r: u8, g: u8, b: u8| -> String {
+            if truecolor {
+                format!("38;2;{r};{g};{b}")
+            } else {
+                format!("38;5;{}", palette::rgb_to_ansi256(r, g, b))
+            }
+        };
+        let bg = |r: u8, g: u8, b: u8| -> String {
+            if truecolor {
+                format!("48;2;{r};{g};{b}")
+            } else {
+                format!("48;5;{}", palette::rgb_to_ansi256(r, g, b))
+            }
+        };
         let mut lines = Vec::with_capacity(CAPY_LOGO_PIXELS.len() / 2);
         for pair in CAPY_LOGO_PIXELS.as_chunks::<2>().0 {
             let top = pair[0].as_bytes();
@@ -235,28 +254,25 @@ impl Theme {
                         if styled {
                             row.push_str("\x1b[0m");
                         }
-                        row.push_str(&format!("\x1b[38;2;{};{};{}m▀", r, g, b));
+                        row.push_str(&format!("\x1b[{}m▀", fg(r, g, b)));
                         styled = true;
                     }
                     (None, Some((r, g, b))) => {
                         if styled {
                             row.push_str("\x1b[0m");
                         }
-                        row.push_str(&format!("\x1b[38;2;{};{};{}m▄", r, g, b));
+                        row.push_str(&format!("\x1b[{}m▄", fg(r, g, b)));
                         styled = true;
                     }
-                    (Some((tr, tg, tb)), Some((br, bg, bb))) if (tr, tg, tb) == (br, bg, bb) => {
+                    (Some((tr, tg, tb)), Some((br, bgn, bb))) if (tr, tg, tb) == (br, bgn, bb) => {
                         if styled {
                             row.push_str("\x1b[0m");
                         }
-                        row.push_str(&format!("\x1b[38;2;{};{};{}m█", tr, tg, tb));
+                        row.push_str(&format!("\x1b[{}m█", fg(tr, tg, tb)));
                         styled = true;
                     }
-                    (Some((tr, tg, tb)), Some((br, bg, bb))) => {
-                        row.push_str(&format!(
-                            "\x1b[38;2;{};{};{};48;2;{};{};{}m▀",
-                            tr, tg, tb, br, bg, bb
-                        ));
+                    (Some((tr, tg, tb)), Some((br, bgn, bb))) => {
+                        row.push_str(&format!("\x1b[{};{}m▀", fg(tr, tg, tb), bg(br, bgn, bb)));
                         styled = true;
                     }
                 }
@@ -645,9 +661,16 @@ mod tests {
     #[test]
     fn test_capy_logo_color_and_plain_fallback() {
         let color_theme = Theme { color: true };
-        let logo_lines = color_theme.render_logo_lines();
+        let logo_lines = color_theme.render_logo(true);
         assert_eq!(logo_lines.len(), 7);
         assert!(logo_lines.iter().any(|l| l.contains("\x1b[38;2;")));
+        let fallback = color_theme.render_logo(false);
+        assert_eq!(fallback.len(), 7);
+        assert!(fallback.iter().all(|l| !l.contains(";2;")));
+        assert!(fallback.iter().any(|l| l.contains("38;5;")));
+        // Brown head and cream snout must map to warm tones, not gray.
+        assert!((16..=231).contains(&palette::rgb_to_ansi256(197, 110, 76)));
+        assert!((16..=231).contains(&palette::rgb_to_ansi256(245, 231, 205)));
         assert!(logo_lines
             .iter()
             .any(|l| l.contains('▀') || l.contains('▄') || l.contains('█')));

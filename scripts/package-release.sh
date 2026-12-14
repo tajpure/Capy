@@ -19,7 +19,7 @@ ARCHIVE_PATH="$DIST_DIR/$ARCHIVE_NAME"
 NPM_DIR="$ROOT_DIR/npm/capy-cli"
 
 echo "Building Capy ${TAG} (${TARGET})..."
-cargo build --release --bins
+cargo build --release --locked --bins
 bash "$ROOT_DIR/macos-shuttle/build_shuttle.sh"
 
 BIN_DIR="$ROOT_DIR/target/release"
@@ -50,14 +50,23 @@ cp -R "$SHUTTLE_APP" "$STAGE_DIR/CapyShuttle.app"
 cp -R "$MENU_APP" "$STAGE_DIR/CapydMenu.app"
 cp "$ROOT_DIR/LICENSE" "$STAGE_DIR/LICENSE"
 cp "$ROOT_DIR/README.md" "$STAGE_DIR/README.md"
+if [ -d "$ROOT_DIR/skills" ]; then
+  cp -R "$ROOT_DIR/skills" "$STAGE_DIR/skills"
+fi
 chmod 755 "$STAGE_DIR/capy" "$STAGE_DIR/capyd"
 
-tar -C "$STAGE_DIR" -czf "$ARCHIVE_PATH" capy capyd Capy.app CapydMenu.app CapyShuttle.app LICENSE README.md
+TAR_ITEMS=(capy capyd Capy.app CapydMenu.app CapyShuttle.app LICENSE README.md)
+if [ -d "$STAGE_DIR/skills" ]; then
+  TAR_ITEMS+=(skills)
+fi
+tar -C "$STAGE_DIR" -czf "$ARCHIVE_PATH" "${TAR_ITEMS[@]}"
 rm -rf "$STAGE_DIR"
 
 SHA256="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA256" "$ARCHIVE_NAME" > "${ARCHIVE_PATH}.sha256"
 cp "${ARCHIVE_PATH}.sha256" "$DIST_DIR/checksums.txt"
+cp "$ROOT_DIR/scripts/install.sh" "$DIST_DIR/install.sh"
+chmod 755 "$DIST_DIR/install.sh"
 bash "$ROOT_DIR/scripts/package-setup.sh" "$ARCHIVE_PATH"
 
 # Stage npm package binaries & sync version/license
@@ -80,14 +89,35 @@ pkg.version = version;
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
 " "$NPM_DIR/package.json" "$VERSION"
 
-# Render Homebrew formula with exact version & sha256
+# Render and validate Homebrew formula with exact version & sha256
 sed \
   -e "s/version \"[^\"]*\"/version \"${VERSION}\"/" \
   -e "s/sha256 \"[^\"]*\"/sha256 \"${SHA256}\"/" \
   "$ROOT_DIR/contrib/Formula/capy.rb" > "$DIST_DIR/capy.rb"
 
+if grep -q "REPLACE_WITH_RELEASE_SHA256" "$DIST_DIR/capy.rb"; then
+  echo "Failed to inject SHA256 into $DIST_DIR/capy.rb" >&2
+  exit 1
+fi
+if command -v ruby >/dev/null 2>&1; then
+  ruby -c "$DIST_DIR/capy.rb" >/dev/null
+fi
+
+# Smoke-test offline install script into a disposable directory
+SMOKE_DIR="$(mktemp -d)"
+trap 'rm -rf "$SMOKE_DIR"' EXIT
+sh "$DIST_DIR/install.sh" --offline "$ARCHIVE_PATH" --dir "$SMOKE_DIR" >/dev/null
+INSTALLED_VER="$("$SMOKE_DIR/capy" --version)"
+case "$INSTALLED_VER" in
+  *"$VERSION"*) ;;
+  *)
+    echo "install.sh smoke test failed: expected version ${VERSION}, got '${INSTALLED_VER}'" >&2
+    exit 1
+    ;;
+esac
+
 echo ""
-echo "Packaged release artifacts in $DIST_DIR:"
-ls -lh "$ARCHIVE_PATH" "${ARCHIVE_PATH}.sha256" "$DIST_DIR/capy.rb"
+echo "Packaged and verified release artifacts in $DIST_DIR:"
+ls -lh "$ARCHIVE_PATH" "${ARCHIVE_PATH}.sha256" "$DIST_DIR/capy.rb" "$DIST_DIR/install.sh"
 echo "SHA256: $SHA256"
 echo "Staged npm package in $NPM_DIR (version ${VERSION})"

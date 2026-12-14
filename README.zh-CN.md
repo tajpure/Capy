@@ -6,6 +6,12 @@
 
 <p align="center"><strong>把你看到的上下文，同步给你的 AI。</strong></p>
 <p align="center">
+  <a href="https://github.com/tajpure/Capy/releases"><img src="./assets/badges/releases.svg" alt="下载 GitHub 发布版本" /></a>
+  <img src="./assets/badges/macos.svg" alt="macOS 14 及以上" />
+  <img src="./assets/badges/chip.svg" alt="Apple Silicon" />
+  <a href="./LICENSE"><img src="./assets/badges/license.svg" alt="GPL-3.0-only" /></a>
+</p>
+<p align="center">
   <a href="./README.md">English</a>
 </p>
 
@@ -15,17 +21,56 @@ Capy 在 Mac 本地打通你跨窗口看过的聊天、网页与终端等应用�
 - 浏览器查完报错、终端跑完测试，让 Codex 自己去翻刚才的上下文线索
 - 忘了几天前在哪个窗口看过的配置或参数，在 Shuttle 里一搜直接回放画面
 
-![Capy Shuttle 时间线回放与 OCR 面板预览](./assets/shuttle-preview.png)
+![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
+
+<details>
+<summary><strong>Codex 排错演示</strong> · 为什么刚好 5 MB 的图片传不上去？</summary>
+
+在这个例子里，浏览器报了 413，终端测试预期返回 200。Codex 通过 Capy 找回这两条线索，发现代码把刚好 5 MB 的文件也拦住了。修复后再跑测试，5 MB 上传成功，6 MB 仍被拒绝。
+
+![Codex 对照浏览器报错和终端测试，将上传大小判断从小于改为小于等于，再测试 5 MB 和 6 MB 的文件](./assets/demo-debug-codex.gif)
+
+</details>
+
+<details>
+<summary><strong>Shuttle 回放演示</strong> · 两天前，预发布环境的超时时间设了多久？</summary>
+
+在 Shuttle 里选中两天前的日期，搜索 `timeout`。拖动时间线，从 `local.toml` 回到 `staging.toml`，对照原画面和右侧 OCR 文本，确认 `timeout_ms = 15000`，也就是 15 秒。
+
+![在 Shuttle 中按日期搜索 timeout，拖动时间线回看 staging.toml，核对预发布环境的 15 秒超时配置](./assets/demo-shuttle-search.gif)
+
+</details>
 
 ## 核心特性
 
 - **召回人类视角上下文**。内置 30+ 主流 MCP 客户端一键接入（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Copilot、OpenCode、Hermes Agent、OpenClaw 等，详见文末列表；其他本地客户端可用 `capy agents --snippet`），为任意 Agent 提供跨窗口上下文按需快速查询能力。
 - **溯源与画面回放**。支持按时间、应用与关键词核对原文，并在原生应用 Shuttle 中按时间线回放历史画面。
-- **原生轻量**。Rust + Apple Vision OCR 原生构建，完整发布包仅约 **4.3 MB**，纯本地运行、零云端遥测；待机内存约 **9 MiB**、5 万条加密库检索 P50 约 **0.6–3.2 ms**，配合变化检测、工作时段、Full / Balanced / Lite 模式与容量上限控制开销（详见[安全与性能](./docs/security-and-performance.zh-CN.md)）。
+- **原生轻量**。采用 Rust 和 Apple Vision OCR，在本地运行，无遥测。v0.2.0 本地构建的压缩包约 **6.6 MB**，后台待机内存约 **9 MiB**，检索 5 万条加密记录的 P50 延迟约 **0.6–3.2 ms**（详见[安全与性能](./docs/security-and-performance.zh-CN.md)）。
 - **本地加密存储**。所有数据默认留在本地，采用 SQLCipher（AES-256）加密并由 macOS 钥匙串托管密钥，本地截图同样加密存储。
 - **隐私过滤与可控授权**。默认过滤密码管理器等隐私应用、敏感窗口标题与网址，支持自定义黑白名单；MCP 默认不分享图片，随时一键暂停 AI 查询。
 
-## 开始使用
+<details>
+<summary><strong>本地架构与数据流</strong> · AI 助手能读到什么？</summary>
+
+```mermaid
+flowchart LR
+  subgraph Mac["你的 Mac"]
+    A["capyd<br/>采集与过滤"] --> C[("本地加密历史")]
+    C --> D["CLI 检索与 Shuttle 回放"]
+    C -->|只读 MCP 查询| F["AI 客户端"]
+  end
+  F -.->|可能转发| G["模型服务商"]
+  style Mac fill:#f5f8fb,stroke:#95a9bd,color:#243e54
+  classDef local fill:#e5f4ee,stroke:#47846e,color:#164535
+  class A,C,D,F local
+  style G fill:#fff1e5,stroke:#b26b42,color:#763a18
+```
+
+Capy 只查询已保存的记录。Full 模式支持截图回放，Balanced 模式只保存文字，Lite 模式目前仅通过辅助功能读取「文本编辑」里的可见文字。MCP 默认不分享截图。
+
+</details>
+
+## 快速开始
 
 适用于 Apple Silicon Mac，macOS 14 及以上。
 
@@ -43,10 +88,12 @@ brew install tajpure/tap/capy
 curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
 ```
 
+安装包包含 `capy` 命令行工具、后台采集和 MCP 服务、菜单栏应用及 Shuttle 回放窗口。安装脚本默认写入 `~/.local/bin`。若终端找不到 `capy`，可先运行 `export PATH="$HOME/.local/bin:$PATH"`。
+
 <details>
 <summary>离线安装包与源码构建</summary>
 
-- **离线安装包**：解压后打开 `Capy/Install.command`（默认安装到 `~/.local/bin`）。
+- **离线安装包**。从 [GitHub Releases](https://github.com/tajpure/Capy/releases) 下载文件名以 `-setup.zip` 结尾的安装包，解压后打开 `Capy/Install.command`。安装结束后会自动进入配置向导。
 - **源码构建**（需 Rust stable、Xcode Command Line Tools 与 macOS 14+ SDK）：
 
 ```sh
@@ -68,13 +115,32 @@ capy setup
 2. **授予系统权限并启动采集**。按 macOS 提示开启「屏幕录制」与「辅助功能」权限。
 3. **勾选要接入的 AI 助手**。用空格选择客户端、回车保存，然后重启对应客户端并开启新对话。已连接的客户端可能将查询结果发送给模型服务商。
 
-### 3. 简要使用
+### 3. 验证采集和 AI 接入
+
+1. 运行 `capy status`，确认后台服务正在运行，并检查采集模式和系统权限。
+2. 在「文本编辑」里新建文档，输入 `CapyCheck`，再写一个自己选的测试词。让窗口在前台停留几秒，切回终端运行 `capy search "CapyCheck" --last 15m`，确认结果里有刚才的文档。
+3. 在已接入的助手里开启新对话，问「用 Capy 查一下，我刚才在文本编辑里把哪个词写在 CapyCheck 后面？」核对答案，再运行 `capy agents` 查看客户端是否显示 `verified`。用 `capy audit --limit 5` 可查看最近的工具调用。
+
+如果本地能搜到，但助手查不到，请检查 `capy privacy` 中的查询权限，重启已接入的客户端后再试。更多排查方法见[上手指南](./docs/quick-start.zh-CN.md)。
+
+### 4. 使用说明
 
 #### 在 AI 助手中调用
 
-在已授权的 AI 客户端（如 Claude Code、Codex、Cursor 等）中，直接让助手通过 Capy 拉取刚才的聊天、网页或终端线索，无需手动复制粘贴即可跨应用继续当前任务：
+在已授权的 Claude Code、Codex 或 Cursor 等客户端里，可以直接让助手通过 Capy 找回刚看过的聊天、网页或终端输出，无需复制粘贴。
 
-![Codex 中的 Capy MCP 配置和查找 Chrome 中 Shuttle 指南的提问示例](./assets/demo-ai-assistant.png)
+> 用 Capy 找到刚才在 Google Chrome 里看的 Shuttle 指南，列出回放快捷键。
+
+下图展示了 Codex CLI 实际调用 Capy 的过程。它从导入的示例记录中读取 Shuttle 指南，列出回放快捷键。
+
+![Codex CLI 调用 capy.read_session 后列出播放、逐帧浏览和切换会话的快捷键](./assets/demo-codex-result.png)
+
+<details>
+<summary>查看 Codex CLI 中的 Capy MCP 配置</summary>
+
+![Codex CLI 中的 Capy MCP 配置和查找 Chrome 中 Shuttle 指南的提问示例](./assets/demo-ai-assistant.png)
+
+</details>
 
 **推荐搭配 Agent Skill**（[skills/capy/SKILL.md](./skills/capy/SKILL.md)）：安装后，Agent 会在你提到跨窗口线索时主动触发 Capy、按两阶段策略检索，并在改动代码前核对本地真实文件：
 
@@ -116,11 +182,13 @@ capy search "Shuttle"
 
 #### Shuttle 时间线回放与溯源（`capy shuttle`）
 
-运行 `capy shuttle` 打开原生时间线回放窗口（见顶部预览），按日期、应用色带和关键词拖动浏览历史画面，并在右侧面板直接查看与复制重排后的 OCR 原文：
+运行 `capy shuttle` 打开原生时间线回放窗口，按日期、应用色带和关键词拖动浏览历史画面，并在右侧面板直接查看与复制重排后的 OCR 原文：
 
 ```sh
 capy shuttle
 ```
+
+![Capy Shuttle 时间线回放与 OCR 面板预览](./assets/shuttle-preview.png)
 
 #### 隐私与授权管理（`capy privacy`）
 
@@ -142,12 +210,49 @@ capy privacy pause
 - **命令行与桌面助手**：Claude Code、Claude Desktop、Codex、Gemini CLI、GitHub Copilot CLI、OpenCode、Factory Droid、Cline CLI、Mistral Vibe、Warp、LM Studio、OpenClaw、Hermes Agent、Goose
 - **其他开发工具**：Qwen Code、Kimi Code CLI、Qoder、CodeBuddy IDE、iFlow CLI、TRAE / TRAE CN / TRAE SOLO / TRAE SOLO CN
 
-**只读 MCP 工具**：
-- `resume_context`：按来源应用或主题接续跨窗口任务
-- `search_memory`：按关键词、应用和时间范围检索原文片段
-- `get_timeline_overview`：按日期查看时间线活动目录
-- `read_session_detail`：按 `session_id` 读取完整原文（支持分段读取；图片分享默认关闭）
+**只读 MCP 工具**
+
+| 工具 | 用途 |
+| --- | --- |
+| `resume_context` | 不传参数时找回最近的工作上下文，也可指定应用或主题 |
+| `query_sessions` | 按关键词、应用或时间检索会话，省略关键词可浏览时间线 |
+| `read_session` | 按 ID 读取会话原文、时间线或指定帧，支持分页和批量读取（每次最多 5 个会话） |
 
 </details>
+
+<details>
+<summary>升级与卸载</summary>
+
+**升级**
+- 通过 Homebrew 安装：`brew upgrade capy`
+- 通过安装脚本或离线包安装：`capy update`
+
+**卸载**
+
+1. 运行 `capy uninstall --dry-run` 预览变更。运行 `capy uninstall` 停止采集、断开客户端并保留历史。如需同时**永久删除历史、配置和钥匙串密钥**，改用 `capy uninstall --purge`。
+2. 若通过 Homebrew 安装，运行 `brew uninstall capy`。若通过脚本或离线包安装，核对卸载提示中的路径，再按提示移除程序文件。默认安装目录为 `~/.local/bin`，请保留该目录中的其他工具。
+3. 若安装过 Agent Skill，手动移除客户端 Skills 目录下的 `capy` 文件夹。可在 macOS「隐私与安全性」中撤销授予 Capy 的权限。
+
+</details>
+
+<details>
+<summary>常见问题（FAQ）</summary>
+
+- **接入 AI 后，我的屏幕内容会全部发给大模型吗？**<br>
+  Capy 在本机采集、识别和索引内容，接入客户端不会自动上传全部历史。已接入的助手可以主动查询，安装 Agent Skill 后，即使没提到 Capy，也可能触发检索。返回内容可包括完整会话文本，客户端可能将其转发给模型服务商。截图默认不分享。运行 `capy privacy pause` 可阻止后续 MCP 查询，本地采集仍会继续。
+- **升级后 macOS「屏幕录制」或「辅助功能」权限不生效怎么办？**<br>
+  macOS 在程序更新后偶尔需要重新确认授权。前往「系统设置 → 隐私与安全性 → 屏幕录制 / 辅助功能」，取消勾选并重新勾选对应条目，再运行 `capy stop && capy start` 重启后台守护进程。
+- **不想保存截图、只保留文字怎么办？**<br>
+  运行 `capy mode balanced` 切换为纯文本模式（停止保存新截图）；也可通过配置调整截图保留天数与 `max_storage_gb` 媒体空间上限。
+- **支持 Intel Mac 吗？**<br>
+  目前仅支持 Apple Silicon（M 系列）芯片且系统为 macOS 14 及以上的 Mac。
+
+</details>
+
+## 反馈与贡献
+
+在 [GitHub Issues](https://github.com/tajpure/Capy/issues) 提交问题或建议。报告问题时请附上 macOS 版本、`capy --version` 输出、复现步骤和预期结果。分享截图或日志前，请移除私人聊天、密钥和敏感路径。
+
+欢迎提交 [Pull Request](https://github.com/tajpure/Capy/pulls)。请说明改动和验证方式。修改 Rust 代码后可运行 `cargo fmt --all -- --check` 和 `cargo test --locked`，原生界面的检查命令见 [CI 配置](./.github/workflows/ci.yml)。
 
 [安全与性能](./docs/security-and-performance.zh-CN.md) · [Agent Skill](./skills/capy/SKILL.md) · [GPL-3.0-only](./LICENSE)

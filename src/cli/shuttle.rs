@@ -8,7 +8,11 @@ use capy::ui::{shorten_home, Theme};
 use std::io::{self, Write};
 use std::process::Command;
 
-pub(super) fn cmd_shuttle(paths: &CapyPaths) -> Result<()> {
+pub(super) fn cmd_shuttle(
+    paths: &CapyPaths,
+    session_id: Option<i64>,
+    frame_id: Option<i64>,
+) -> Result<()> {
     request_daemon_flush(&paths.pid_file);
     let app_bundle = locate_shuttle_app()?;
     let current_exe = std::env::current_exe().ok();
@@ -27,9 +31,21 @@ pub(super) fn cmd_shuttle(paths: &CapyPaths) -> Result<()> {
     if let Some(exe) = current_exe {
         cmd.arg("--env").arg(format!("CAPY_BIN={}", exe.display()));
     }
+    if let Some(sid) = session_id {
+        cmd.arg("--env").arg(format!("CAPY_TARGET_SESSION={sid}"));
+    }
+    if let Some(fid) = frame_id {
+        cmd.arg("--env").arg(format!("CAPY_TARGET_FRAME={fid}"));
+    }
+    cmd.arg("-a").arg(&app_bundle);
+    let deeplink = session_id.map(|sid| match frame_id {
+        Some(fid) => format!("capy://session/{sid}?frame={fid}"),
+        None => format!("capy://session/{sid}"),
+    });
+    if let Some(ref url) = deeplink {
+        cmd.arg(url);
+    }
     let status = cmd
-        .arg("-a")
-        .arg(&app_bundle)
         .status()
         .with_context(|| format!("Failed to launch {}", app_bundle.display()))?;
 
@@ -41,7 +57,10 @@ pub(super) fn cmd_shuttle(paths: &CapyPaths) -> Result<()> {
         "{}  {} {}",
         ui.green("✓"),
         ui.bold("Launched Capy Shuttle"),
-        ui.dim(&format!("({})", shorten_home(&app_bundle)))
+        ui.dim(&match deeplink {
+            Some(url) => format!("({url})"),
+            None => format!("({})", shorten_home(&app_bundle)),
+        })
     );
     Ok(())
 }

@@ -63,6 +63,18 @@ fn keychain_account_for_db(db_path: &Path) -> String {
     )
 }
 
+/// Keychain account name that stores the encryption key for `db_path`.
+/// Compute it before deleting the database so path normalization still works.
+pub fn db_key_account(db_path: &Path) -> String {
+    keychain_account_for_db(db_path)
+}
+
+/// Remove the database encryption key from the macOS Keychain.
+/// Returns `Ok(true)` if a key was deleted and `Ok(false)` if none existed.
+pub fn delete_db_key(account: &str) -> Result<bool> {
+    crate::bridge::MacOSCaptureProvider::delete_db_key(KEYCHAIN_SERVICE, account)
+}
+
 fn resolve_sibling_binary() -> Option<PathBuf> {
     let cur = std::env::current_exe().ok()?;
     let dir = cur.parent()?;

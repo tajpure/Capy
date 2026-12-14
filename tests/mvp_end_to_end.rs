@@ -618,12 +618,7 @@ fn test_mcp_two_stage_tools_and_context_resume_and_init() -> Result<()> {
         .collect();
     assert_eq!(
         tool_names,
-        vec![
-            "search_memory",
-            "get_timeline_overview",
-            "read_session_detail",
-            "resume_context"
-        ]
+        vec!["resume_context", "query_sessions", "read_session"]
     );
 
     // Verify `search_memory` enforces < 2,000 token cap

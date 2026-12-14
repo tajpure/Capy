@@ -135,6 +135,17 @@ impl CapyDb {
             })
             .collect();
 
+        // 4. Lightweight OCR typo-tolerant fuzzy fallback (edit distance / trigram)
+        //    Only runs when exact + synonym search produced 0 hits, so normal queries stay O(1) indexed.
+        if scored.is_empty() && trimmed.chars().count() >= 4 {
+            scored = self.fuzzy_fallback_candidates(
+                trimmed,
+                &primary_terms,
+                since_val,
+                app_like.as_deref(),
+            )?;
+        }
+
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.total_cmp(&a.1))
@@ -386,13 +397,13 @@ fn score_session_relevance(
 
     let mut score = 0.0_f64;
 
-    // 1. Exact full query match bonus
+    // 1. Exact full query match bonus (title/anchor and URL boosted over incidental body hits)
     if !raw_lower.is_empty() {
         if title_lower.contains(&raw_lower) || anchor_lower.contains(&raw_lower) {
-            score += 18.0;
+            score += 20.0;
         }
         if url_lower.contains(&raw_lower) {
-            score += 12.0;
+            score += 14.0;
         }
         if content_lower.contains(&raw_lower) {
             score += 10.0;
@@ -444,8 +455,139 @@ fn score_session_relevance(
         return (false, 0.0);
     }
 
-    // 4. Gentle recency tie-breaker (max +0.8 so relevance dominates even across 180-day history)
+    // 4. Salience weighting (dwell duration + content richness + pinned priority; damps <3s pass-through switches)
+    let salience = session_salience_adjustment(session);
+
+    // 5. Gentle recency tie-breaker (max +0.8 so relevance dominates even across 180-day history)
     let age_days = ((latest_ts - session.started_at).max(0) as f64) / 86_400.0;
     let recency_boost = 0.8 / (1.0 + age_days / 30.0);
-    (exact, score + recency_boost)
+    (exact, (score + salience + recency_boost).max(0.01))
+}
+
+fn session_salience_adjustment(session: &SessionRecord) -> f64 {
+    if session.source_type == "pin" {
+        return 3.0;
+    }
+    let dwell_secs = (session.ended_at - session.started_at).max(0);
+    if dwell_secs < 3 && session.token_estimate < 15 {
+        return -1.5;
+    }
+    let dwell_bonus = ((1.0 + dwell_secs as f64).ln() * 0.25).min(1.0);
+    let density_bonus = ((1.0 + session.token_estimate.max(0) as f64).ln() * 0.12).min(0.6);
+    dwell_bonus + density_bonus
+}
+
+impl CapyDb {
+    fn fuzzy_fallback_candidates(
+        &self,
+        raw_query: &str,
+        primary_terms: &[String],
+        since_val: i64,
+        app_like: Option<&str>,
+    ) -> Result<Vec<(bool, f64, SessionRecord)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
+                    context_anchor, content, token_estimate, started_at, ended_at
+             FROM sessions
+             WHERE ended_at >= ?1
+               AND (?2 IS NULL OR lower(app_name) LIKE ?2 ESCAPE '\\' OR lower(app_bundle_id) LIKE ?2 ESCAPE '\\')
+             ORDER BY ended_at DESC, id DESC
+             LIMIT 120",
+        )?;
+        let rows = stmt
+            .query_map(params![since_val, app_like], map_session_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let needles: Vec<String> = if primary_terms.is_empty() {
+            vec![raw_query.to_lowercase()]
+        } else {
+            primary_terms
+                .iter()
+                .map(|t| t.to_lowercase())
+                .filter(|t| t.chars().count() >= 4)
+                .collect()
+        };
+        if needles.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut scored = Vec::new();
+        for s in rows {
+            let mut best = 0.0_f64;
+            for needle in &needles {
+                let n_len = needle.chars().count();
+                let max_dist = if n_len >= 7 { 2 } else { 1 };
+                for (field, weight) in [
+                    (s.window_title.as_deref().unwrap_or(""), 2.0),
+                    (s.url.as_deref().unwrap_or(""), 1.6),
+                    (s.context_anchor.as_deref().unwrap_or(""), 1.5),
+                    (s.content.as_str(), 1.0),
+                ] {
+                    if let Some(dist) = best_token_edit_distance(field, needle, max_dist) {
+                        let sim = 1.0 - (dist as f64 / n_len as f64);
+                        let cand = sim * 6.0 * weight;
+                        if cand > best {
+                            best = cand;
+                        }
+                    }
+                }
+            }
+            if best > 0.0 {
+                let total = (best + session_salience_adjustment(&s)).max(0.01);
+                scored.push((false, total, s));
+            }
+        }
+        Ok(scored)
+    }
+}
+
+fn best_token_edit_distance(haystack: &str, needle: &str, max_dist: usize) -> Option<usize> {
+    let needle_chars: Vec<char> = needle.chars().collect();
+    let n_len = needle_chars.len();
+    let mut best: Option<usize> = None;
+    for raw_tok in haystack
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .take(400)
+    {
+        let t_len = raw_tok.chars().count();
+        if t_len.abs_diff(n_len) > max_dist || t_len < 3 {
+            continue;
+        }
+        let tok_chars: Vec<char> = raw_tok.to_lowercase().chars().collect();
+        if let Some(d) = bounded_levenshtein(&needle_chars, &tok_chars, max_dist) {
+            if best.is_none_or(|b| d < b) {
+                best = Some(d);
+                if d == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    best
+}
+
+fn bounded_levenshtein(a: &[char], b: &[char], max_dist: usize) -> Option<usize> {
+    let (m, n) = (a.len(), b.len());
+    if m.abs_diff(n) > max_dist {
+        return None;
+    }
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr = vec![0usize; n + 1];
+    for i in 1..=m {
+        curr[0] = i;
+        let mut row_min = i;
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let val = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+            curr[j] = val;
+            if val < row_min {
+                row_min = val;
+            }
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    (prev[n] <= max_dist).then_some(prev[n])
 }

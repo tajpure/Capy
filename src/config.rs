@@ -175,11 +175,16 @@ impl Default for AnchorRulesConfig {
                 "xinwechat".to_string(),
                 "lark".to_string(),
                 "feishu".to_string(),
+                "飞书".to_string(),
                 "slack".to_string(),
                 "telegram".to_string(),
                 "discord".to_string(),
                 "wechat".to_string(),
                 "dingtalk".to_string(),
+                "钉钉".to_string(),
+                "wecom".to_string(),
+                "wework".to_string(),
+                "企业微信".to_string(),
             ],
         };
         let overlay = bundled_default_locale_overlay();
@@ -327,7 +332,7 @@ impl Default for McpConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Retention {
     /// Zero preserves text indefinitely. Missing media overrides inherit retention_days.
@@ -336,6 +341,26 @@ pub struct Retention {
     pub max_storage_gb: u32,
     /// Age limit for the rotated daemon log. Zero keeps size-based rotation only.
     pub log_days: u32,
+    /// Sessions older than this many days enter the cold tier (compact summary + drop fragments/OCR blobs).
+    /// Zero disables cold-tier compaction (default: 14).
+    #[serde(default = "default_cold_after_days")]
+    pub cold_after_days: u32,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self {
+            text_days: 0,
+            image_days: None,
+            max_storage_gb: 0,
+            log_days: 0,
+            cold_after_days: default_cold_after_days(),
+        }
+    }
+}
+
+fn default_cold_after_days() -> u32 {
+    14
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -448,6 +473,8 @@ impl Default for CapyConfig {
                 "*Private Browsing*".to_string(),
                 "*[InPrivate]*".to_string(),
                 "*InPrivate*".to_string(),
+                "*无痕*".to_string(),
+                "*隐私浏览*".to_string(),
             ],
             deny_url_keywords: vec![
                 "alipay.com".to_string(),

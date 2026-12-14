@@ -10,4 +10,5 @@ pub mod maintenance;
 pub mod mcp;
 pub mod pipeline;
 pub mod privacy;
+pub mod redact;
 pub mod ui;

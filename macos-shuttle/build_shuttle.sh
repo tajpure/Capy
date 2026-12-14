@@ -85,6 +85,17 @@ finish_bundle() {
     <string>${executable}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.capy.shuttle.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>capy</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>

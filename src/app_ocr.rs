@@ -43,13 +43,75 @@ fn profile(bundle: &str, app: &str, rules: &AnchorRulesConfig) -> OcrProfile {
             | "feishu"
             | "飞书"
             | "lark"
-            | "com.electron.lark" => Chat,
+            | "com.electron.lark"
+            | "com.bytedance.feishu"
+            | "dingtalk"
+            | "钉钉"
+            | "com.alibaba.dingtalkmac"
+            | "com.laiwang.dingtalk"
+            | "wecom"
+            | "企业微信"
+            | "com.tencent.weworkmac" => Chat,
             "safari" | "com.apple.safari" | "google chrome" | "com.google.chrome" | "arc"
             | "firefox" | "microsoft edge" | "brave browser" => Browser,
             _ => continue,
         };
     }
     Off
+}
+
+/// Strip trailing group member count like ` (18)` or `（23）` from IM chat headers.
+fn strip_member_count_suffix(raw: &str) -> &str {
+    let s = raw.trim();
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if let Some(body) = s.strip_suffix(close) {
+            if let Some(idx) = body.rfind(open) {
+                let num = body[idx + open.len_utf8()..].trim();
+                if !num.is_empty() && num.len() <= 5 && num.chars().all(|c| c.is_ascii_digit()) {
+                    let prefix = body[..idx].trim();
+                    if !prefix.is_empty() {
+                        return prefix;
+                    }
+                }
+            }
+        }
+    }
+    s
+}
+
+fn is_plausible_im_peer_name(name: &str, app_name: &str) -> bool {
+    let trimmed = name.trim();
+    let count = trimmed.chars().count();
+    if !(2..=48).contains(&count) {
+        return false;
+    }
+    if trimmed.eq_ignore_ascii_case(app_name) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "搜索"
+            | "消息"
+            | "通讯录"
+            | "工作台"
+            | "日历"
+            | "文档"
+            | "云盘"
+            | "会议"
+            | "设置"
+            | "钉钉"
+            | "飞书"
+            | "企业微信"
+            | "dingtalk"
+            | "feishu"
+            | "lark"
+            | "wecom"
+            | "search"
+            | "messages"
+            | "contacts"
+            | "settings"
+    )
 }
 
 fn reliable(b: &OcrBox) -> bool {
@@ -359,14 +421,22 @@ pub(crate) fn parse(
             }
         } else if infer {
             if let Some((header, title)) = crate::db::pane_header(boxes, None) {
+                let clean_title = strip_member_count_suffix(title);
+                let has_member_count = clean_title.len() < title.trim().len();
+                let is_group_or_channel = clean_title.starts_with('#')
+                    || clean_title.ends_with(['群', '组'])
+                    || clean_title.ends_with("频道")
+                    || clean_title.ends_with("团队")
+                    || has_member_count;
                 if reliable(header)
-                    && title.chars().count() <= 64
-                    && (title.starts_with('#') || title.ends_with(['群', '组']))
+                    && is_group_or_channel
+                    && is_plausible_im_peer_name(clean_title, &ctx.app_name)
+                    && clean_title.chars().count() <= 64
                     && boxes.iter().any(|b| {
                         reliable(b) && b.x + 0.01 >= header.x && b.y >= header.y + header.h
                     })
                 {
-                    return (Some(format!("chat:{}:{title}", ctx.app_name)), None);
+                    return (Some(format!("chat:{}:{clean_title}", ctx.app_name)), None);
                 }
             }
         }

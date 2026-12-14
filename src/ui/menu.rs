@@ -273,7 +273,11 @@ impl Theme {
                     };
                     let label_w = 20usize.min(cols.saturating_sub(18).max(10));
                     let text = clip(&item.label, label_w);
-                    let padded = format!("{}{}", text, " ".repeat(label_w.saturating_sub(text.width())));
+                    let padded = format!(
+                        "{}{}",
+                        text,
+                        " ".repeat(label_w.saturating_sub(text.width()))
+                    );
                     let label = if is_cur {
                         self.bold(&padded)
                     } else if item.detected || item.selected {
@@ -944,7 +948,10 @@ fn client_picker_defaults_to_detected_and_tracks_pending_changes() {
     ];
     assert_eq!(client_picker_visible(&items, true), vec![0, 1]);
     assert_eq!(client_picker_visible(&items, false), vec![0, 1, 2]);
-    assert_eq!(client_picker_status_label(&items[0]), ("will add", true, false));
+    assert_eq!(
+        client_picker_status_label(&items[0]),
+        ("will add", true, false)
+    );
     assert_eq!(
         client_picker_status_label(&items[1]),
         ("will remove", false, true)

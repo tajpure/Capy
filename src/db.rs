@@ -80,6 +80,19 @@ pub struct TimelineItem {
     pub context_anchor: Option<String>,
     pub total_tokens: i64,
     pub session_ids: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TimelineQuery<'a> {
+    pub date: Option<&'a str>,
+    pub since_ts: Option<i64>,
+    pub app: Option<&'a str>,
+    pub merge_adjacent: bool,
+    pub recent_first: bool,
+    pub limit: Option<usize>,
+    pub include_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -401,6 +414,69 @@ impl CapyDb {
         self.write_capture(None, session, frames)
     }
 
+    /// Persist a daemon capture batch, automatically merging into the immediately preceding
+    /// session for the exact same window if the user briefly switched away for `< 5s` and returned.
+    pub(crate) fn merge_or_write_capture(
+        &mut self,
+        existing: Option<i64>,
+        session: &NewSession,
+        frames: &[NewFrame],
+    ) -> Result<i64> {
+        const BRIEF_SWITCH_MERGE_SECS: i64 = 5;
+        if existing.is_none() && session.source_type == "screen" {
+            let candidate: Option<(i64, String, i64, i64)> = self
+                .conn
+                .query_row(
+                    "SELECT id, content, started_at, ended_at
+                     FROM sessions
+                     WHERE source_type = 'screen'
+                       AND app_bundle_id = ?1
+                       AND window_title IS ?2
+                       AND url IS ?3
+                       AND context_anchor IS ?4
+                       AND ended_at >= ?5
+                       AND ended_at <= ?6
+                     ORDER BY ended_at DESC, id DESC
+                     LIMIT 1",
+                    params![
+                        session.app_bundle_id,
+                        session.window_title,
+                        session.url,
+                        session.context_anchor,
+                        session.started_at.saturating_sub(BRIEF_SWITCH_MERGE_SECS),
+                        session.started_at,
+                    ],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+
+            if let Some((prev_id, prev_content, prev_start, prev_end)) = candidate {
+                let merged_end = session.ended_at.max(prev_end);
+                let merged_dur = merged_end.saturating_sub(prev_start);
+                let merged_content = if prev_content.is_empty() {
+                    session.content.clone()
+                } else if session.content.is_empty() {
+                    prev_content
+                } else {
+                    format!("{prev_content}\n{}", session.content)
+                };
+                if merged_dur <= crate::pipeline::L4_MAX_DURATION_SECS
+                    && merged_content.chars().count() <= crate::pipeline::L4_MAX_CHARS + 1000
+                {
+                    let merged = NewSession {
+                        started_at: prev_start,
+                        ended_at: merged_end,
+                        token_estimate: crate::pipeline::estimate_tokens(&merged_content),
+                        content: merged_content,
+                        ..session.clone()
+                    };
+                    return self.write_capture(Some(prev_id), &merged, frames);
+                }
+            }
+        }
+        self.write_capture(existing, session, frames)
+    }
+
     /// Update only an extant active row. A concurrent deletion must never
     /// resurrect previously committed text. FTS triggers run in the same tx.
     pub(crate) fn write_capture(
@@ -546,38 +622,91 @@ impl CapyDb {
         date_str: &str,
         merge_adjacent: bool,
     ) -> Result<TimelineOverview> {
-        let parsed_date = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d")
-            .with_context(|| format!("Invalid date '{}' (expected YYYY-MM-DD)", date_str))?;
+        self.query_timeline(
+            &TimelineQuery {
+                date: Some(date_str),
+                merge_adjacent,
+                ..Default::default()
+            },
+            Local::now().timestamp(),
+        )
+    }
 
-        let start_naive = parsed_date
-            .and_hms_opt(0, 0, 0)
-            .expect("valid midnight timestamp");
-        let next_naive = start_naive + chrono::Duration::days(1);
+    /// Unified timeline/session listing query with optional date, relative time window,
+    /// app filter, adjacent merging (`view=summary`), sort order, limit, and short previews.
+    pub fn query_timeline(&self, q: &TimelineQuery<'_>, now_ts: i64) -> Result<TimelineOverview> {
+        let (label, win_start, win_end) = if let Some(date_str) =
+            q.date.filter(|s| !s.trim().is_empty())
+        {
+            let parsed_date = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d")
+                .with_context(|| format!("Invalid date '{}' (expected YYYY-MM-DD)", date_str))?;
 
-        let day_start = Local
-            .from_local_datetime(&start_naive)
-            .earliest()
-            .ok_or_else(|| anyhow::anyhow!("Ambiguous local start date"))?
-            .timestamp();
-        let day_end = Local
-            .from_local_datetime(&next_naive)
-            .earliest()
-            .ok_or_else(|| anyhow::anyhow!("Ambiguous local end date"))?
-            .timestamp();
+            let start_naive = parsed_date
+                .and_hms_opt(0, 0, 0)
+                .expect("valid midnight timestamp");
+            let next_naive = start_naive + chrono::Duration::days(1);
 
-        let mut stmt = self.conn.prepare(
-            "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                    context_anchor, '' AS content, token_estimate, started_at, ended_at
-             FROM sessions
-             WHERE ended_at >= ?1 AND started_at < ?2
-             ORDER BY started_at ASC, id ASC",
-        )?;
-        let rows = stmt.query_map(params![day_start, day_end], map_session_row)?;
+            let day_start = Local
+                .from_local_datetime(&start_naive)
+                .earliest()
+                .ok_or_else(|| anyhow::anyhow!("Ambiguous local start date"))?
+                .timestamp();
+            let day_end = Local
+                .from_local_datetime(&next_naive)
+                .earliest()
+                .ok_or_else(|| anyhow::anyhow!("Ambiguous local end date"))?
+                .timestamp();
+            (
+                parsed_date.format("%Y-%m-%d").to_string(),
+                day_start,
+                day_end,
+            )
+        } else {
+            let since = q.since_ts.unwrap_or(0);
+            let label = if q.since_ts.is_some() {
+                format!("since {}", format_local_hm(since))
+            } else {
+                "all".to_string()
+            };
+            (label, since, now_ts.saturating_add(1))
+        };
 
-        let mut raw_sessions = Vec::new();
-        for r in rows {
-            raw_sessions.push(r?);
-        }
+        let content_expr = if q.include_preview {
+            "substr(content, 1, 600) AS content"
+        } else {
+            "'' AS content"
+        };
+
+        let app_filter = q.app.map(str::trim).filter(|s| !s.is_empty());
+        let app_like = app_filter.map(|a| format!("%{}%", escape_like(a)));
+
+        let sql = if app_like.is_some() {
+            format!(
+                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
+                        context_anchor, {content_expr}, token_estimate, started_at, ended_at
+                 FROM sessions
+                 WHERE ended_at >= ?1 AND started_at < ?2
+                   AND (app_name LIKE ?3 ESCAPE '\\' OR app_bundle_id LIKE ?3 ESCAPE '\\')
+                 ORDER BY started_at ASC, id ASC"
+            )
+        } else {
+            format!(
+                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
+                        context_anchor, {content_expr}, token_estimate, started_at, ended_at
+                 FROM sessions
+                 WHERE ended_at >= ?1 AND started_at < ?2
+                 ORDER BY started_at ASC, id ASC"
+            )
+        };
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let raw_sessions: Vec<SessionRecord> = if let Some(ref pat) = app_like {
+            stmt.query_map(params![win_start, win_end, pat], map_session_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            stmt.query_map(params![win_start, win_end], map_session_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
 
         let total_sessions = raw_sessions.len();
         let mut items: Vec<TimelineItem> = Vec::new();
@@ -585,14 +714,22 @@ impl CapyDb {
         let mut total_tokens = 0_i64;
 
         for s in raw_sessions {
-            let clamped_start = s.started_at.max(day_start);
-            let clamped_end = s.ended_at.min(day_end).max(clamped_start);
+            let clamped_start = if q.date.is_some() {
+                s.started_at.max(win_start)
+            } else {
+                s.started_at
+            };
+            let clamped_end = if q.date.is_some() {
+                s.ended_at.min(win_end).max(clamped_start)
+            } else {
+                s.ended_at.max(clamped_start)
+            };
             let dur = (clamped_end - clamped_start).max(1);
             total_active_secs += dur;
             total_tokens += s.token_estimate;
 
             let can_merge = if let Some(last) = items.last() {
-                merge_adjacent
+                q.merge_adjacent
                     && last.app_name == s.app_name
                     && last.window_title == s.window_title
                     && last.source_type == s.source_type
@@ -612,6 +749,12 @@ impl CapyDb {
                 }
                 last.session_ids.push(s.id);
             } else {
+                let preview = if q.include_preview {
+                    let compact = compact_preview(&s.content, 140);
+                    (!compact.is_empty()).then_some(compact)
+                } else {
+                    None
+                };
                 items.push(TimelineItem {
                     start_ts: clamped_start,
                     end_ts: clamped_end,
@@ -625,17 +768,37 @@ impl CapyDb {
                     context_anchor: s.context_anchor,
                     total_tokens: s.token_estimate,
                     session_ids: vec![s.id],
+                    preview,
                 });
             }
         }
 
+        if q.recent_first {
+            items.reverse();
+        }
+        if let Some(limit) = q.limit {
+            items.truncate(limit);
+        }
+
         Ok(TimelineOverview {
-            date: parsed_date.format("%Y-%m-%d").to_string(),
+            date: label,
             total_sessions,
             total_active_secs,
             total_tokens,
             items,
         })
+    }
+
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    pub fn last_captured_at(&self) -> Option<i64> {
+        self.conn
+            .query_row("SELECT max(ended_at) FROM sessions", [], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
     }
 
     pub fn checkpoint_wal_passive(&self) {
@@ -690,7 +853,7 @@ impl CapyDb {
 }
 
 mod schema;
-pub use schema::{enforce_db_file_perms, is_plaintext_sqlite_file};
+pub use schema::{db_key_account, delete_db_key, enforce_db_file_perms, is_plaintext_sqlite_file};
 mod search;
 use search::collect_expanded_synonyms;
 pub use search::{decompose_query_terms, extract_snippet};
@@ -813,6 +976,30 @@ fn extract_tail_chars(content: &str, max_chars: usize) -> String {
     }
     let tail: String = chars[chars.len() - max_chars..].iter().collect();
     format!("...{}", tail)
+}
+
+fn compact_preview(content: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut prev_space = true;
+    for ch in content.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space && count < max_chars {
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+            continue;
+        }
+        if count >= max_chars {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+        count += 1;
+        prev_space = false;
+    }
+    out.trim().to_string()
 }
 
 fn format_local_hm(ts: i64) -> String {

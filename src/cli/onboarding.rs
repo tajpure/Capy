@@ -352,9 +352,7 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
     if !perms.accessibility {
         let _ = request_daemon_accessibility_permission(&paths.pid_file);
         println!("\n  Step 1/2 · Accessibility");
-        println!(
-            "  Enable Capy in System Settings → Privacy & Security → Accessibility."
-        );
+        println!("  Enable Capy in System Settings → Privacy & Security → Accessibility.");
         print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
         io::stdout().flush()?;
         loop {
@@ -366,15 +364,15 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
                 }
             }
         }
-        println!("\r  ✓ Accessibility enabled for Capy.                                              ");
+        println!(
+            "\r  ✓ Accessibility enabled for Capy.                                              "
+        );
     }
 
     if !perms.screen_capture {
         let _ = request_daemon_screen_permission(&paths.pid_file);
         println!("\n  Step 2/2 · Screen Recording");
-        println!(
-            "  Enable Capy in System Settings → Privacy & Security → Screen Recording."
-        );
+        println!("  Enable Capy in System Settings → Privacy & Security → Screen Recording.");
         println!(
             "  Click \"Quit & Reopen\" in System Settings (only Capy restarts, not your terminal),"
         );
@@ -417,9 +415,7 @@ fn setup_terminal_fallback_permissions(paths: &CapyPaths) -> Result<()> {
     if !permissions.accessibility {
         let _ = MacOSCaptureProvider::request_accessibility_permission();
         println!("\n  Step 1/2 · Accessibility");
-        println!(
-            "  Enable {host} in System Settings → Privacy & Security → Accessibility."
-        );
+        println!("  Enable {host} in System Settings → Privacy & Security → Accessibility.");
         print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
         io::stdout().flush()?;
         loop {
@@ -429,7 +425,9 @@ fn setup_terminal_fallback_permissions(paths: &CapyPaths) -> Result<()> {
                 break;
             }
         }
-        println!("\r  ✓ Accessibility enabled.                                                       ");
+        println!(
+            "\r  ✓ Accessibility enabled.                                                       "
+        );
     }
     let has_screen =
         permissions.screen_capture || MacOSCaptureProvider::request_screen_permission();
@@ -512,9 +510,7 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
                 );
             } else {
                 let host = host_terminal_label();
-                println!(
-                    "  Capy.app was not found; macOS will attribute permissions to {host}."
-                );
+                println!("  Capy.app was not found; macOS will attribute permissions to {host}.");
             }
             if cfg.capture_mode == CaptureMode::Lite {
                 println!("  Lite captures only visible TextEdit text without saving screenshots.");
@@ -799,7 +795,7 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
     if fully_verified {
         lines.push(format!(
             "  {}",
-            ui.dim("You can add more clients anytime in Agent access, or check `capy status`.")
+            ui.dim("Quick test (10s): switch to Chrome/WeChat for a few seconds, then run `capy resume` or ask your AI: \"What was I just looking at?\"")
         ));
     } else if !state.configured_clients.is_empty() && state.verified_client.is_none() {
         let step = if state.configured_clients.len() == 1 {
@@ -814,7 +810,7 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
         lines.push(format!("  {} {}", ui.accent_bold("Next step:"), step));
         lines.push(format!(
             "  {}",
-            ui.dim("This screen updates automatically once Capy receives the first query.")
+            ui.dim("10s smoke test: switch to another window for 5s, then ask your AI or run `capy resume`.")
         ));
     } else if state.configured_clients.is_empty() {
         lines.push(format!(

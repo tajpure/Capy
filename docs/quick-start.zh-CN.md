@@ -10,7 +10,7 @@
 
 按空格勾选允许查询的 AI 客户端，按回车确认。不勾选即可只在本地使用。重启刚配置的客户端，打开新对话。已在旧版本配置过的客户端，可运行 `capy grant codex` 等命令更新路径，再重启客户端。
 
-运行 `capy mode` 可以快速选择 Full、Balanced 或 Lite，按回车应用，按 Esc 取消。也可以在向导前运行 `capy mode lite`，仅通过辅助功能尝试读取 TextEdit 可见文本，不采集其他应用，也不回退截图。开发者跨应用接续可试用 `capy config set --mode balanced --event-capture on`。切换至 Lite 或 Balanced 不改变旧图片的清理期限。运行 `capy mode full` 恢复截图回放，原截图保留期为 0 天时将设为 7 天。[模式、诊断与回退说明](capture-results.zh-CN.md)。
+运行 `capy mode` 可以快速选择 Full、Balanced 或 Lite，按回车应用，按 Esc 取消。也可以在向导前运行 `capy mode lite`，仅通过辅助功能尝试读取 TextEdit 可见文本，不采集其他应用，也不回退截图。开发者跨应用接续可试用 `capy config set --mode balanced --event-capture on`。切换至 Lite 或 Balanced 不改变旧图片的清理期限。运行 `capy mode full` 恢复截图回放，原截图保留期为 0 天时将设为 7 天。
 
 ## 在新对话中继续
 

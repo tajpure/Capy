@@ -11,21 +11,21 @@ This document details Capy’s local encryption, privacy boundaries, AI authoriz
 ### Local-first, no cloud backend
 
 - Screen capture, change detection, Apple Vision OCR, full-text and CJK indexing, and Shuttle playback all run locally on your Mac with no cloud backend and no telemetry.
-- **External boundary:** Data leaves Capy only when you explicitly authorize an AI client in **Agent access** and ask it to query Capy over MCP. Connected clients may forward retrieved snippets to their model providers.
+- **AI client access.** An assistant connected over MCP can initiate queries against saved records. The Agent Skill can trigger retrieval even when you don’t mention Capy. Clients can read search summaries and full session text and may forward results to their model providers. Run `capy audit` to review recent reads.
 
 ### Encryption at rest
 
 - **History database:** Encrypted with SQLCipher (AES-256). The encryption key is managed by macOS Keychain rather than stored in plaintext config files.
 - **Screenshots and backups:** Saved screenshots in Full mode are encrypted locally on disk. Encrypted backups are created with `0600` permissions.
-- **Plaintext checks:** In hardening tests, sentinel markers did not appear in plaintext across the main database, interrupted WAL files, or encrypted backups (see [qa-hardening-2026-12-13.zh-CN.md](./qa-hardening-2026-12-13.zh-CN.md)).
+- **Plaintext checks:** In hardening tests, sentinel markers did not appear in plaintext across the main database, interrupted WAL files, or encrypted backups.
 
 ### Access control and capture scope
 
-- **Screenshots not shared by default:** MCP screenshot sharing is off by default (`include_screenshots = false`), so AI assistants receive text context only unless you opt in.
+- **Screenshot sharing is off by default.** MCP can return an image only if local sharing is enabled, the client requests `include_screenshots: true`, and the screenshot is still available locally.
 - **Instant pause and cleanup:**
   - `capy privacy pause` blocks all connected AI assistants from querying your history immediately.
   - `capy stop` stops background capture while keeping saved history intact.
-  - `capy clean --last 15m --dry-run` previews and deletes recent records by time range.
+  - `capy clean --last 15m --dry-run` previews matching records from the last 15 minutes without deleting anything.
 - **Exclusions and allowlists:** Built-in rules exclude sensitive apps, window titles, and URLs by default (17 app, 10 title, and 19 URL rules), and you can restrict capture to an explicit allowlist of apps. Rule-based filters cannot catch every sensitive string on screen; pause capture or exclude apps when handling highly confidential material.
 
 ---
@@ -36,7 +36,7 @@ This document details Capy’s local encryption, privacy boundaries, AI authoriz
 
 | Metric | Measured value | Notes |
 | --- | --- | --- |
-| Release archive | ~4.3 MB | `Capy-macOS-arm64.tar.gz` (`capy`, `capyd`, and `CapyShuttle.app`) |
+| Release archive | ~6.6 MB | Local build of `capy-v0.2.0-aarch64-apple-darwin.tar.gz`, 6,561,096 bytes |
 | 50,000 encrypted text sessions | ~47.3 MiB | Main DB including full-text and short-term indexes (text only) |
 | 80,000 encrypted text sessions | ~79.6 MiB | Synthetic short sessions, text only |
 | Screenshot retention | 7 days (default) | Full mode only; Balanced and Lite modes do not save new screenshots |
@@ -63,11 +63,6 @@ Measured on Apple M1 (8-core, 8 GiB RAM, macOS 14.6) using Release builds:
   - `Balanced`: Text and indexes only, no new screenshots saved.
   - `Lite`: Accessibility-only text pilot mode without screenshot/OCR fallback.
 
-### Measurement boundaries and full reports
+### Measurement boundaries
 
 Idle CPU and RSS figures come from off-hours paused runs and synthetic database benchmarks; they do **not** represent continuous high-frequency window switching, active Vision OCR load, or whole-system battery drain. Actual resource usage varies with screen activity, display resolution, and capture mode.
-
-Full benchmark reports (in Chinese):
-- [Capture optimization results](./capture-results.zh-CN.md)
-- [Search and concurrency stress report](./stress-after-2026-12-13.zh-CN.md)
-- [Security and hardening report](./qa-hardening-2026-12-13.zh-CN.md)

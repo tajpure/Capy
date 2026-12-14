@@ -165,6 +165,7 @@ extern "C" {
         allow_interaction: bool,
     ) -> *mut c_char;
     fn capy_macos_list_installed_apps() -> *mut c_char;
+    fn capy_macos_delete_db_key(service_ptr: *const c_char, account_ptr: *const c_char) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -288,6 +289,29 @@ impl MacOSCaptureProvider {
         #[cfg(not(target_os = "macos"))]
         {
             Ok(Vec::new())
+        }
+    }
+
+    /// Delete the database key from the login keychain.
+    /// Returns `Ok(true)` when removed and `Ok(false)` when no key existed.
+    pub(crate) fn delete_db_key(service: &str, account: &str) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        {
+            const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+            let c_service = CString::new(service)?;
+            let c_account = CString::new(account)?;
+            let status =
+                unsafe { capy_macos_delete_db_key(c_service.as_ptr(), c_account.as_ptr()) };
+            match status {
+                0 => Ok(true),
+                ERR_SEC_ITEM_NOT_FOUND => Ok(false),
+                other => Err(anyhow!("Keychain delete failed (OSStatus {other})")),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (service, account);
+            Ok(false)
         }
     }
 

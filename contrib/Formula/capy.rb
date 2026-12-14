@@ -15,14 +15,20 @@ class Capy < Formula
     libexec.install "Capy.app" if File.directory?("Capy.app")
     libexec.install "CapydMenu.app" if File.directory?("CapydMenu.app")
     libexec.install "CapyShuttle.app" if File.directory?("CapyShuttle.app")
+    pkgshare.install "skills" if File.directory?("skills")
   end
 
   def caveats
     <<~EOS
-      Start Capy (first run auto-initializes the encrypted DB), then grant MCP access
-      to the AI clients you choose (Claude / Codex / Antigravity / Cursor):
-        capy start --request-permissions
-        capy grant
+      Run first-time setup to review privacy rules, grant macOS permissions,
+      start capture, and connect your AI clients (Claude / Codex / Cursor / Antigravity):
+        capy setup
+
+      Useful commands:
+        capy status          Check capture status, storage and privacy summary
+        capy resume          Recall what you were just looking at
+        brew upgrade capy    Upgrade Capy via Homebrew
+        capy uninstall       Disconnect AI clients and stop capture
 
       Or manage the background daemon via Homebrew services:
         brew services start capy
@@ -39,5 +45,6 @@ class Capy < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/capy --version")
+    assert_match "Privacy & Data", shell_output("#{bin}/capy --help")
   end
 end

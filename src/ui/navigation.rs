@@ -501,10 +501,10 @@ impl Theme {
             lines.push(String::new());
             lines.push(format!("  {}", self.dim(&clip(&hint, width))));
             screen.draw(&lines.join("\x1b[K\r\n"))?;
-            if terminal::stdin_has_byte_within_ms(libc::STDIN_FILENO, 800) {
-                if matches!(read_key()?, Key::Open | Key::Back | Key::Quit) {
-                    return Ok(());
-                }
+            if terminal::stdin_has_byte_within_ms(libc::STDIN_FILENO, 800)
+                && matches!(read_key()?, Key::Open | Key::Back | Key::Quit)
+            {
+                return Ok(());
             }
         }
     }

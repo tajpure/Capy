@@ -6,11 +6,50 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
+const GROUPED_HELP_TEMPLATE: &str = "\
+{about-with-newline}
+{usage-heading} {usage}
+
+Daily:
+  status      Check recording status, resource usage and storage
+  shuttle     Open saved screenshots in Capy Shuttle (supports --session/--frame)
+  pin         Bookmark/pin the current or specified session with an optional note
+  mode        Switch capture mode or open the interactive mode picker
+  agents      List detected AI clients and their Capy MCP access status
+
+Query:
+  resume      Recall your latest focus or continue a task by app/topic
+  search      Search saved screen text
+  timeline    Browse recent activity or activity for a day
+  read        Read a saved session by ID
+
+Privacy & Data:
+  privacy     Review capture and sharing, or pause/resume MCP access
+  audit       View recent MCP client read audit log
+  config      View or update capture mode, retention, schedule and privacy rules
+  burn        Burn-after-reading: delete recent text records & visual frames
+  clean       Flexible cleanup & deletion by time range, app, keyword or ID
+  export      Export structured text backup (JSON / JSONL / Markdown)
+  backup      Create or verify a complete single-file backup
+  import      Merge a full archive or legacy export into this database
+
+Setup & Daemon:
+  setup       Review privacy settings, start capture and connect agents
+  start       Start the background `capyd` daemon
+  stop        Stop the running background `capyd` daemon cleanly
+  update      Check for and install the latest Capy release
+  uninstall   Disconnect Capy from AI clients and stop capture
+  mcp         Launch standard stdio Model Context Protocol (MCP) Server
+
+{options}
+";
+
 #[derive(Parser, Debug)]
 #[command(
     name = "capy",
     version,
     styles = clap_styles(),
+    help_template = GROUPED_HELP_TEMPLATE,
     about = concat!("Capy — ", env!("CARGO_PKG_DESCRIPTION"))
 )]
 pub(super) struct Cli {
@@ -52,6 +91,17 @@ pub(super) enum Commands {
     },
     /// Stop the running background `capyd` daemon cleanly (flushes active session)
     Stop,
+    /// Check for and install the latest Capy release (with SHA256 verification and daemon restart)
+    Update {
+        /// Only check if a newer release is available without installing
+        #[arg(long)]
+        check: bool,
+        /// Format output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disconnect Capy from AI clients and stop capture; add --purge to delete saved data too
+    Uninstall(UninstallArgs),
     /// Check recording status, resource usage and storage
     Status {
         /// Output status as JSON
@@ -84,11 +134,26 @@ pub(super) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Browse activity for a day
+    /// Browse recent activity or activity for a day
     Timeline {
-        /// Date in YYYY-MM-DD (defaults to today)
-        #[arg(long)]
+        /// Date in YYYY-MM-DD (defaults to today when --last is omitted)
+        #[arg(long, conflicts_with = "last")]
         date: Option<String>,
+        /// Relative time window such as `15m`, `1h`, `24h`, `7d`, or `all`
+        #[arg(long)]
+        last: Option<String>,
+        /// Filter by application name or bundle ID (e.g. `WeChat`, `Chrome`, `Cursor`)
+        #[arg(long)]
+        app: Option<String>,
+        /// Output view: `summary` (adjacent merged blocks) or `sessions` (individual sessions with preview)
+        #[arg(long, value_enum, default_value_t = TimelineViewArg::Summary)]
+        view: TimelineViewArg,
+        /// Sort order: `recent` (newest first) or `chronological` (oldest first)
+        #[arg(long, value_enum)]
+        sort: Option<TimelineSortArg>,
+        /// Maximum items to return (default: 50 for --last, unlimited for --date unless specified)
+        #[arg(long)]
+        limit: Option<usize>,
         /// Format output as JSON
         #[arg(long)]
         json: bool,
@@ -156,16 +221,15 @@ pub(super) enum Commands {
     /// Flexible cleanup & deletion by time range, app, keyword, session ID, media cache, or full reset
     #[command(alias = "delete")]
     Clean(CleanArgs),
-    /// Continue a task by topic or source app, with related work from other windows
+    /// Continue a task by topic or source app, or omit arguments for your most recent focus
     Resume {
-        /// App name (e.g. WeChat), bundle ID or topic. Exact app matches take priority.
-        #[arg(required_unless_present = "from")]
+        /// App name (e.g. WeChat), bundle ID or topic. Omit to recall recent focus.
         query: Option<String>,
         /// Treat the query as a topic even if it names an app
         #[arg(long, conflicts_with = "from")]
         topic: bool,
         /// Pick up the last task from an app, e.g. Claude, Claude Code or Cursor
-        #[arg(long)]
+        #[arg(long, visible_alias = "app")]
         from: Option<String>,
         /// Companion window (default 10m, plus up to 30m back for the same project with --from).
         #[arg(long)]
@@ -177,8 +241,35 @@ pub(super) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Open saved screenshots in Capy Shuttle
-    Shuttle,
+    /// Open saved screenshots in Capy Shuttle (optionally jumping to a specific session/frame)
+    Shuttle {
+        /// Jump directly to a specific session ID (`capy://session/<id>`)
+        #[arg(long)]
+        session: Option<i64>,
+        /// Jump directly to a specific frame ID (with --session)
+        #[arg(long)]
+        frame: Option<i64>,
+    },
+    /// Bookmark/pin a note or the latest session so it ranks highest in search and recall
+    Pin {
+        /// Optional note or reminder to attach to the pinned memory
+        note: Option<String>,
+        /// Pin a specific session ID (defaults to the most recent session if omitted)
+        #[arg(long)]
+        session: Option<i64>,
+        /// Format output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// View lightweight local audit log of recent MCP client reads
+    Audit {
+        /// Maximum audit entries to display (default: 30)
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        /// Format output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Switch capture mode or open the interactive mode picker
     Mode(ModeArgs),
     /// View or update capture mode, retention, schedule and privacy rules
@@ -194,6 +285,19 @@ pub(super) enum Commands {
         #[command(subcommand)]
         action: ShuttleExportAction,
     },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TimelineViewArg {
+    #[default]
+    Summary,
+    Sessions,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimelineSortArg {
+    Recent,
+    Chronological,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, Default)]
@@ -338,6 +442,9 @@ pub(super) enum DenyListAction {
         /// Patterns to block (e.g. `WeChat`, `com.tencent.xinWeChat`, `*Secret*`, `bank.com`)
         #[arg(required = true)]
         patterns: Vec<String>,
+        /// Also immediately purge all existing saved sessions & frames matching these patterns
+        #[arg(long)]
+        purge: bool,
         /// Format output as JSON
         #[arg(long)]
         json: bool,
@@ -372,6 +479,22 @@ pub(super) enum DenyListAction {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Debug, clap::Args, Default)]
+pub(super) struct UninstallArgs {
+    /// Also delete saved history, config and the Keychain encryption key (irreversible)
+    #[arg(long)]
+    pub(super) purge: bool,
+    /// Show what would be changed without changing anything
+    #[arg(long)]
+    pub(super) dry_run: bool,
+    /// Skip the confirmation prompt (required in non-interactive mode)
+    #[arg(short = 'y', long)]
+    pub(super) yes: bool,
+    /// Print the result as JSON (requires --yes unless --dry-run)
+    #[arg(long)]
+    pub(super) json: bool,
 }
 
 #[derive(Debug, clap::Args, Default)]

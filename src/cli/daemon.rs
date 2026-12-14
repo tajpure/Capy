@@ -703,8 +703,27 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
         );
     }
 
+    let trust_summary = format!(
+        "Local-only AES-256 DB · {} app / {} title / {} URL filters · secret redaction on · {}d cold tier",
+        config.deny_apps.len(),
+        config.deny_window_titles.len(),
+        config.deny_url_keywords.len(),
+        config.retention.cold_after_days
+    );
+    report.kv("Privacy & Trust", &ui.dim(&trust_summary));
     report.section("Paths");
     report.kv("Config", &ui.dim(&shorten_home(&paths.config_file)));
     report.kv("Database", &ui.dim(&shorten_home(&paths.db_file)));
+    if let Some(latest) = crate::cli::update::cached_update_hint(&paths.data_dir) {
+        report.kv(
+            "Update",
+            &format!(
+                "{} {} available {}",
+                ui.amber("!"),
+                ui.bold(&format!("v{latest}")),
+                ui.dim("(run `capy update`)")
+            ),
+        );
+    }
     report.display("Status")
 }

@@ -144,8 +144,9 @@ fn source_selection_and_companion_filtering_work_across_clients() {
     assert!(query(json!({"source_app":"Cursor","topic":"shipping"}))
         .to_string()
         .contains("No saved match"));
+    // Parameterless resume_context({}) now returns recent focus instead of erroring.
+    assert_eq!(query(json!({}))["isError"], false);
     for args in [
-        json!({}),
         json!({"topic":" "}),
         json!({"source_app":false,"topic":"shipping"}),
     ] {

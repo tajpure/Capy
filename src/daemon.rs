@@ -288,7 +288,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             let start = Instant::now();
             last = Some(
                 self.db
-                    .write_capture(batch.existing, &batch.session, &batch.frames)
+                    .merge_or_write_capture(batch.existing, &batch.session, &batch.frames)
                     .inspect_err(|_| self.save_failed = true)?,
             );
             self.save_failed = false;
@@ -704,6 +704,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             u64::from(policy.max_storage_gb) * (1 << 30),
             now,
         )?;
+        let _ = self.db.compact_cold_tier(policy.cold_after_days, now);
         Ok(())
     }
 
@@ -809,6 +810,15 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                     && self.provider.change_notifications_ready()
                 {
                     ms = ms.max(10_000);
+                }
+                // macOS adaptive throttling: ease cadence on battery / low-power mode or active meeting apps
+                if !state.waiting_for_permission() {
+                    let active_bundle = self.last_window_key.as_ref().map(|k| k.0.as_str());
+                    ms = apply_adaptive_throttle(
+                        ms,
+                        active_bundle,
+                        &self.config.anchors.meeting_apps,
+                    );
                 }
                 if state.waiting_for_permission() {
                     ms = ms.min(1000);
@@ -916,6 +926,98 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         eprintln!("[capyd] stopped cleanly");
         Ok(())
     }
+}
+
+fn apply_adaptive_throttle(
+    base_ms: u64,
+    active_bundle: Option<&str>,
+    meeting_apps: &[String],
+) -> u64 {
+    let mut ms = base_ms;
+    if let Some(bundle) = active_bundle {
+        let bl = bundle.to_ascii_lowercase();
+        let in_meeting = meeting_apps
+            .iter()
+            .any(|m| !m.is_empty() && bl.contains(&m.to_ascii_lowercase()))
+            || bl.contains("zoom")
+            || bl.contains("tencent.meeting")
+            || bl.contains("teams")
+            || bl.contains("facetime");
+        if in_meeting {
+            ms = ms.saturating_mul(2).clamp(8_000, 60_000);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        match cached_battery_tier() {
+            BatteryTier::LowPower => {
+                ms = ms.saturating_mul(3).clamp(12_000, 60_000);
+            }
+            BatteryTier::OnBattery => {
+                ms = (ms.saturating_mul(3) / 2).clamp(5_000, 60_000);
+            }
+            BatteryTier::AcPower => {}
+        }
+    }
+
+    ms
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+enum BatteryTier {
+    AcPower,
+    OnBattery,
+    LowPower,
+}
+
+#[cfg(target_os = "macos")]
+fn cached_battery_tier() -> BatteryTier {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<(Instant, BatteryTier)>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(60),
+            BatteryTier::AcPower,
+        ))
+    });
+    let Ok(mut guard) = lock.lock() else {
+        return BatteryTier::AcPower;
+    };
+    if guard.0.elapsed() < Duration::from_secs(30) {
+        return guard.1;
+    }
+    let tier = probe_macos_battery_tier();
+    *guard = (Instant::now(), tier);
+    tier
+}
+
+#[cfg(target_os = "macos")]
+fn probe_macos_battery_tier() -> BatteryTier {
+    let Ok(out) = std::process::Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+    else {
+        return BatteryTier::AcPower;
+    };
+    if !out.status.success() {
+        return BatteryTier::AcPower;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !text.contains("Battery Power") {
+        return BatteryTier::AcPower;
+    }
+    for tok in text.split_whitespace() {
+        if let Some(pct_str) = tok.strip_suffix("%;") {
+            if let Ok(pct) = pct_str.parse::<u32>() {
+                if pct <= 20 {
+                    return BatteryTier::LowPower;
+                }
+            }
+        }
+    }
+    BatteryTier::OnBattery
 }
 
 #[cfg(test)]

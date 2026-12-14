@@ -221,7 +221,7 @@ fn open(
         "start" => cmd_start(paths, cfg, data, false, false),
         "stop" => cmd_stop(paths),
         "settings" => cmd_config(paths, None),
-        "shuttle" => cmd_shuttle(paths),
+        "shuttle" => cmd_shuttle(paths, None, None),
         "resume" | "search" | "timeline" => history(id, paths, ui),
         _ => unreachable!("unknown home item"),
     }
