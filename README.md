@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Sync the context you see to your AI.</strong></p>
 <p align="center">
-  <a href="https://github.com/tajpure/Capy/releases"><img src="./assets/badges/releases.svg" alt="GitHub Releases" /></a>
+  <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="GitHub Releases" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 or later" />
   <img src="./assets/badges/chip.svg" alt="Apple Silicon" />
   <a href="./LICENSE"><img src="./assets/badges/license.svg" alt="GPL-3.0-only" /></a>
@@ -85,7 +85,7 @@ brew install tajpure/tap/capy
 **Option 2: Install script**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
 ```
 
 The package includes the `capy` CLI, background capture and MCP services, a menu bar app and the Shuttle viewer. The script installs to `~/.local/bin` by default. If your shell cannot find `capy`, run `export PATH="$HOME/.local/bin:$PATH"`.
@@ -93,7 +93,7 @@ The package includes the `capy` CLI, background capture and MCP services, a menu
 <details>
 <summary>Offline setup bundle and building from source</summary>
 
-- **Offline setup bundle.** Download the file ending in `-setup.zip` from [GitHub Releases](https://github.com/tajpure/Capy/releases), unzip it and open `Capy/Install.command`. The setup wizard starts automatically after installation.
+- **Offline setup bundle.** Download the file ending in `-setup.zip` from [GitHub Releases](https://github.com/tajpure/capy/releases), unzip it and open `Capy/Install.command`. The setup wizard starts automatically after installation.
 - **Build from source** (requires stable Rust, Xcode Command Line Tools and macOS 14+ SDK):
 
 ```sh
@@ -145,7 +145,7 @@ This screenshot shows a real Codex CLI session using Capy to retrieve the Shuttl
 **Optional Agent Skill** ([skills/capy/SKILL.md](./skills/capy/SKILL.md)): install it so your agent proactively recalls cross-window context, uses two-stage lookup, and verifies OCR evidence against local files:
 
 ```sh
-npx skills add tajpure/Capy
+npx skills add tajpure/capy
 ```
 
 You can also copy [skills/capy/SKILL.md](./skills/capy/SKILL.md) into your client’s skills folder manually, or paste its rules into `CLAUDE.md` / `AGENTS.md`.
@@ -192,13 +192,12 @@ capy shuttle
 
 #### Privacy and access control (`capy privacy`)
 
-Review connected agents, capture mode and exclusion rules at any time. Run `capy privacy pause` to block agent queries immediately (`capy privacy resume` to re-enable, `capy stop` to stop capture):
+Run `capy privacy` to check the current state. **Optional actions** lists commands you can run separately. **Read-only commands** shows how to inspect settings, count records or preview cleanup.
 
-```sh
-capy privacy pause
-```
+- **AI queries.** Use `capy privacy pause` to block new queries and `capy privacy resume` to allow them again. Capture stays in its current state.
+- **Local capture.** Use `capy stop` to stop capture and `capy start` to start it. Saved history and AI access stay unchanged.
 
-![capy privacy pause demo](./assets/demo-privacy.png)
+![With capture already stopped, pausing AI queries leaves separate options to resume access or start capture](./assets/demo-privacy.png)
 
 ---
 
@@ -251,8 +250,8 @@ capy privacy pause
 
 ## Feedback and contributions
 
-Report bugs or suggest improvements in [GitHub Issues](https://github.com/tajpure/Capy/issues). For bugs, include your macOS version, the output of `capy --version`, steps to reproduce and the expected result. Remove private messages, secrets and sensitive paths from screenshots and logs.
+Report bugs or suggest improvements in [GitHub Issues](https://github.com/tajpure/capy/issues). For bugs, include your macOS version, the output of `capy --version`, steps to reproduce and the expected result. Remove private messages, secrets and sensitive paths from screenshots and logs.
 
-[Pull requests](https://github.com/tajpure/Capy/pulls) are welcome. Describe the change and how you verified it. For Rust changes, run `cargo fmt --all -- --check` and `cargo test --locked`. See the [CI workflow](./.github/workflows/ci.yml) for native UI checks.
+[Pull requests](https://github.com/tajpure/capy/pulls) are welcome. Describe the change and how you verified it. For Rust changes, run `cargo fmt --all -- --check` and `cargo test --locked`. See the [CI workflow](./.github/workflows/ci.yml) for native UI checks.
 
 [Security and performance](./docs/security-and-performance.md) · [Agent Skill](./skills/capy/SKILL.md) · [GPL-3.0-only](./LICENSE)

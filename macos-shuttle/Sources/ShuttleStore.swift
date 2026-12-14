@@ -253,6 +253,7 @@ final class ShuttleStore: ObservableObject {
     private let reader = CapyDatabaseReader()
     private var reloadRevision = 0
     private let reloadQueue = LatestWork("com.capy.shuttle.sessions", qos: .userInitiated)
+    private var pendingDeepLink: (sessionId: Int64, frameId: Int64?)?
     @Published private(set) var isReloading = false
     @Published private(set) var reloadFailed = false
     private(set) var segments: [RibbonSegment] = []
@@ -439,6 +440,7 @@ final class ShuttleStore: ObservableObject {
                 self.appliedQuery = query
                 self.allSessionsForDate = sessions ?? []
                 self.rebuildFilteredTimeline(jumpToLatest: jumpToLatest)
+                self.applyPendingDeepLinkIfLoaded()
             }
         }
     }
@@ -623,6 +625,41 @@ final class ShuttleStore: ObservableObject {
             preferredText = appliedQuery.isEmpty ? .session : .frame
             setCurrentIndex(idx, hapticOnSessionChange: false)
         }
+    }
+
+    func openDeepLink(sessionId: Int64, frameId: Int64?) {
+        stopPlayback()
+        pendingDeepLink = (sessionId, frameId)
+        if !searchQuery.isEmpty || !appliedQuery.isEmpty {
+            searchQuery = ""
+            appliedQuery = ""
+            selectedAppFilter = nil
+            reload(flushDaemon: true, jumpToLatest: false)
+            return
+        }
+        if !applyPendingDeepLinkIfLoaded() {
+            reload(flushDaemon: true, jumpToLatest: false)
+        }
+    }
+
+    @discardableResult
+    private func applyPendingDeepLinkIfLoaded() -> Bool {
+        guard let target = pendingDeepLink else { return false }
+        let idx: Int?
+        if let fid = target.frameId {
+            idx = shuttlePoints.firstIndex(where: { $0.session.id == target.sessionId && $0.frame?.id == fid })
+                ?? shuttlePoints.firstIndex(where: { $0.session.id == target.sessionId })
+        } else {
+            idx = shuttlePoints.firstIndex(where: { $0.session.id == target.sessionId })
+        }
+        if let idx {
+            pendingDeepLink = nil
+            preferredText = target.frameId != nil ? .frame : .session
+            setCurrentIndex(idx, hapticOnSessionChange: false)
+            showToast("Jumped to Session #\(target.sessionId)")
+            return true
+        }
+        return false
     }
 
     func togglePlayback() {

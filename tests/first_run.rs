@@ -258,6 +258,12 @@ fn privacy_distinguishes_configured_assistants_from_paused_access() {
     let s = Sandbox::new("privacy-access");
     let preview = s.run(&["privacy"]);
     assert!(preview.contains("none configured"));
+    let (status, actions) = preview.split_once("Optional actions").unwrap();
+    assert!(!status.contains("capy privacy inventory"));
+    let (actions, checks) = actions.split_once("Read-only commands").unwrap();
+    assert!(actions.contains("capy privacy pause") && actions.contains("capy start"));
+    assert!(checks.contains("capy privacy inventory"));
+    assert!(checks.contains("capy clean --last 15m --dry-run"));
     assert!(!s.0.join("data").exists());
 
     let capyd_bin = Path::new(env!("CARGO_BIN_EXE_capyd"));
@@ -273,8 +279,10 @@ fn privacy_distinguishes_configured_assistants_from_paused_access() {
     .unwrap();
     let paused = s.run(&["privacy", "pause"]);
     assert!(paused.contains("Paused for this history") && paused.contains("Codex"));
+    assert!(paused.contains("capy privacy resume") && !paused.contains("capy privacy pause"));
     let report = s.run(&["privacy", "inventory"]);
     assert!(report.contains("Screen capture") && report.contains("Saved records"));
+    assert!(!report.contains("capy privacy inventory"));
     assert!(!report.contains("MCP reads") && !report.contains("Daemon"));
     let state: Value = serde_json::from_str(&s.run(&["privacy", "--json"])).unwrap();
     assert_eq!(state["configured_clients"], json!(["Codex"]));

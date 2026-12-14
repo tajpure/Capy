@@ -158,6 +158,46 @@ final class ShuttleAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         showAndRefresh()
+        let env = ProcessInfo.processInfo.environment
+        if let rawSid = env["CAPY_TARGET_SESSION"], let sid = Int64(rawSid) {
+            let fid = env["CAPY_TARGET_FRAME"].flatMap { Int64($0) }
+            store.openDeepLink(sessionId: sid, frameId: fid)
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme?.lowercased() == "capy" else { continue }
+            if let (sid, fid) = Self.parseDeepLink(url) {
+                showAndRefresh()
+                store.openDeepLink(sessionId: sid, frameId: fid)
+                return
+            }
+        }
+    }
+
+    /// Parse `capy://session/<session_id>[?frame=<frame_id>]`.
+    static func parseDeepLink(_ url: URL) -> (Int64, Int64?)? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let host = components.host?.lowercased() ?? ""
+        let pathParts = components.path.split(separator: "/").map(String.init)
+        let sidStr: String?
+        if host == "session", let first = pathParts.first {
+            sidStr = first
+        } else if pathParts.count >= 2, pathParts[0].lowercased() == "session" {
+            sidStr = pathParts[1]
+        } else {
+            sidStr = nil
+        }
+        guard let sidStr, let sid = Int64(sidStr), sid > 0 else { return nil }
+        let fid = components.queryItems?
+            .first(where: { $0.name == "frame" })?
+            .value
+            .flatMap { Int64($0) }
+            .flatMap { $0 > 0 ? $0 : nil }
+        return (sid, fid)
     }
 
     private func setPinned(_ pinned: Bool) {

@@ -6,7 +6,7 @@
 
 <p align="center"><strong>把你看到的上下文，同步给你的 AI。</strong></p>
 <p align="center">
-  <a href="https://github.com/tajpure/Capy/releases"><img src="./assets/badges/releases.svg" alt="下载 GitHub 发布版本" /></a>
+  <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="下载 GitHub 发布版本" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 及以上" />
   <img src="./assets/badges/chip.svg" alt="Apple Silicon" />
   <a href="./LICENSE"><img src="./assets/badges/license.svg" alt="GPL-3.0-only" /></a>
@@ -85,7 +85,7 @@ brew install tajpure/tap/capy
 **方式二：安装脚本**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
 ```
 
 安装包包含 `capy` 命令行工具、后台采集和 MCP 服务、菜单栏应用及 Shuttle 回放窗口。安装脚本默认写入 `~/.local/bin`。若终端找不到 `capy`，可先运行 `export PATH="$HOME/.local/bin:$PATH"`。
@@ -93,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.s
 <details>
 <summary>离线安装包与源码构建</summary>
 
-- **离线安装包**。从 [GitHub Releases](https://github.com/tajpure/Capy/releases) 下载文件名以 `-setup.zip` 结尾的安装包，解压后打开 `Capy/Install.command`。安装结束后会自动进入配置向导。
+- **离线安装包**。从 [GitHub Releases](https://github.com/tajpure/capy/releases) 下载文件名以 `-setup.zip` 结尾的安装包，解压后打开 `Capy/Install.command`。安装结束后会自动进入配置向导。
 - **源码构建**（需 Rust stable、Xcode Command Line Tools 与 macOS 14+ SDK）：
 
 ```sh
@@ -145,7 +145,7 @@ capy setup
 **推荐搭配 Agent Skill**（[skills/capy/SKILL.md](./skills/capy/SKILL.md)）：安装后，Agent 会在你提到跨窗口线索时主动触发 Capy、按两阶段策略检索，并在改动代码前核对本地真实文件：
 
 ```sh
-npx skills add tajpure/Capy
+npx skills add tajpure/capy
 ```
 
 也可手动将 [skills/capy/SKILL.md](./skills/capy/SKILL.md) 放入客户端的 Skills 目录，或把规则加入 `CLAUDE.md` / `AGENTS.md`。
@@ -192,13 +192,12 @@ capy shuttle
 
 #### 隐私与授权管理（`capy privacy`）
 
-随时检查当前授权客户端、采集模式与过滤规则；运行 `capy privacy pause` 立即暂停所有 AI 查询（`capy privacy resume` 恢复，`capy stop` 停止本地采集）：
+运行 `capy privacy` 查看当前状态。底部的 **Optional actions** 列出可单独执行的操作，**Read-only commands** 只查看信息或预览清理范围。
 
-```sh
-capy privacy pause
-```
+- **AI 查询**。用 `capy privacy pause` 暂停，`capy privacy resume` 恢复。采集状态保持不变。
+- **本地采集**。用 `capy stop` 停止，`capy start` 启动。已有历史和 AI 查询权限保持不变。
 
-![capy privacy pause 演示](./assets/demo-privacy.png)
+![在采集已停止的情况下暂停 AI 查询，页面分别列出恢复查询和启动采集的命令](./assets/demo-privacy.png)
 
 ---
 
@@ -251,8 +250,8 @@ capy privacy pause
 
 ## 反馈与贡献
 
-在 [GitHub Issues](https://github.com/tajpure/Capy/issues) 提交问题或建议。报告问题时请附上 macOS 版本、`capy --version` 输出、复现步骤和预期结果。分享截图或日志前，请移除私人聊天、密钥和敏感路径。
+在 [GitHub Issues](https://github.com/tajpure/capy/issues) 提交问题或建议。报告问题时请附上 macOS 版本、`capy --version` 输出、复现步骤和预期结果。分享截图或日志前，请移除私人聊天、密钥和敏感路径。
 
-欢迎提交 [Pull Request](https://github.com/tajpure/Capy/pulls)。请说明改动和验证方式。修改 Rust 代码后可运行 `cargo fmt --all -- --check` 和 `cargo test --locked`，原生界面的检查命令见 [CI 配置](./.github/workflows/ci.yml)。
+欢迎提交 [Pull Request](https://github.com/tajpure/capy/pulls)。请说明改动和验证方式。修改 Rust 代码后可运行 `cargo fmt --all -- --check` 和 `cargo test --locked`，原生界面的检查命令见 [CI 配置](./.github/workflows/ci.yml)。
 
 [安全与性能](./docs/security-and-performance.zh-CN.md) · [Agent Skill](./skills/capy/SKILL.md) · [GPL-3.0-only](./LICENSE)

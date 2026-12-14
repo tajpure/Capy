@@ -27,7 +27,7 @@ pub(super) const PRIVACY_TITLE: &str = "Privacy";
 pub enum PrivacyAction {
     /// Count saved records and show the date range without printing any content
     Inventory,
-    /// Block new MCP queries, including on connected clients. Capture continues.
+    /// Block new MCP queries without changing screen capture or saved history.
     Pause,
     /// Re-enable MCP reads for configured clients.
     Resume,
@@ -169,6 +169,45 @@ fn show_access(report: &mut Report, info: &serde_json::Value, paused: bool) {
     report.line("  AI providers may receive search results.");
 }
 
+fn show_privacy_commands(report: &mut Report, paused: bool, running: bool, inventory: bool) {
+    report.section_with_meta("Optional actions", "Run separately. Saved history is kept.");
+    let (access_label, access_cmd, access_state) = if paused {
+        (
+            "Resume AI queries",
+            "capy privacy resume",
+            "AI queries stay paused",
+        )
+    } else {
+        (
+            "Pause AI queries",
+            "capy privacy pause",
+            "AI queries stay enabled",
+        )
+    };
+    let (capture_label, capture_cmd, capture_state) = if running {
+        ("Stop capture", "capy stop", "Capture keeps running")
+    } else {
+        ("Start capture", "capy start", "Capture stays stopped")
+    };
+    let sep = report.theme.dot_sep();
+    report.kv(
+        access_label,
+        &format!("{access_cmd:<19}{sep}{capture_state}"),
+    );
+    report.kv(
+        capture_label,
+        &format!("{capture_cmd:<19}{sep}{access_state}"),
+    );
+    report.kv("Manage agents", "Run capy and select Agent access");
+
+    report.section_with_meta("Read-only commands", "No settings or data will change.");
+    if !inventory {
+        report.kv("Saved data stats", "capy privacy inventory");
+    }
+    report.kv("Review settings", "capy config show");
+    report.kv("Preview cleanup", "capy clean --last 15m --dry-run");
+}
+
 fn apply_privacy_action(paths: &CapyPaths, action: Option<PrivacyAction>) -> Result<()> {
     let marker = pause_marker(&paths.db_file);
     match action {
@@ -198,10 +237,12 @@ pub fn privacy(paths: &CapyPaths, action: Option<PrivacyAction>, as_json: bool) 
     let cfg = paths.effective_config()?;
     let mut info = policy(&cfg)?;
     info["mcp_paused"] = json!(paused);
-    info["daemon_running"] = json!(active_daemon_pid(&paths.pid_file).is_some());
+    let running = active_daemon_pid(&paths.pid_file).is_some();
+    info["daemon_running"] = json!(running);
     info["database_exists"] = json!(paths.db_file.try_exists()?);
     info["data_dir"] = json!(paths.data_dir);
-    if matches!(action, Some(PrivacyAction::Inventory)) {
+    let inventory = matches!(action, Some(PrivacyAction::Inventory));
+    if inventory {
         let db = CapyDb::open_preview(&paths.db_file)?;
         let stats = db.get_stats(
             local_midnight(Local::now().date_naive())?,
@@ -219,7 +260,7 @@ pub fn privacy(paths: &CapyPaths, action: Option<PrivacyAction>, as_json: bool) 
         let mut report = Report::new(PRIVACY_TITLE, "This Mac");
         show_access(&mut report, &info, paused);
         report.section("On this Mac");
-        show_capture_status(&mut report, info["daemon_running"] == true);
+        show_capture_status(&mut report, running);
         report.kv("Data folder", &shorten_home(&paths.data_dir));
         if let Some(inv) = info.get("inventory") {
             report.kv(
@@ -243,24 +284,13 @@ pub fn privacy(paths: &CapyPaths, action: Option<PrivacyAction>, as_json: bool) 
                     ),
                 );
             }
-        } else {
-            report.kv("Saved data", "capy privacy inventory");
         }
         report.section("Recording and retention settings");
         show_recording_rules(&mut report, &cfg);
-        report.display(&format!("{PRIVACY_TITLE}  /  Saved data"))?;
-        if MenuSession::active() {
-            return Ok(());
+        if !MenuSession::active() {
+            show_privacy_commands(&mut report, paused, running, inventory);
         }
-        println!("\n  capy stop               Stop capture, keep saved history");
-        println!(
-            "  capy privacy {}       {} agent queries for this data folder",
-            if paused { "resume" } else { "pause " },
-            if paused { "Allow" } else { "Block" }
-        );
-        println!("  capy                    Open Agent access to connect or disconnect agents");
-        println!("  capy config show        Inspect all rules");
-        println!("  capy clean --last 15m --dry-run    Preview deletion");
+        report.display(&format!("{PRIVACY_TITLE}  /  Saved data"))?;
     }
     Ok(())
 }
@@ -331,6 +361,15 @@ fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
     Ok(())
 }
 
+fn reset_stale_tcc(service: &str) -> bool {
+    std::process::Command::new("/usr/bin/tccutil")
+        .args(["reset", service, "com.capy.daemon"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
     ensure_initialized(paths)?;
     if active_daemon_pid(&paths.pid_file).is_none() {
@@ -353,15 +392,36 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
         let _ = request_daemon_accessibility_permission(&paths.pid_file);
         println!("\n  Step 1/2 · Accessibility");
         println!("  Enable Capy in System Settings → Privacy & Security → Accessibility.");
+        println!("  Already enabled after an upgrade? Press Enter to reset the cached macOS signature and re-prompt.");
         print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
         io::stdout().flush()?;
         loop {
-            std::thread::sleep(Duration::from_millis(350));
             if let Some(p) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
                 perms = p;
                 if perms.accessibility {
                     break;
                 }
+            }
+            match poll_stdin_enter(300)? {
+                Some(true) => {
+                    println!(
+                        "\r  Resetting stale Accessibility entry for Capy and re-prompting…            "
+                    );
+                    let _ = reset_stale_tcc("Accessibility");
+                    stop_and_restart_daemon(paths)?;
+                    let _ = request_daemon_accessibility_permission(&paths.pid_file);
+                    print!(
+                        "  Waiting for Accessibility (re-enable Capy in System Settings, Ctrl-C to cancel)…"
+                    );
+                    io::stdout().flush()?;
+                }
+                Some(false) => {
+                    println!();
+                    anyhow::bail!(
+                        "Setup cancelled before Accessibility was enabled. Run `capy setup` to continue."
+                    );
+                }
+                None => {}
             }
         }
         println!(
@@ -377,6 +437,7 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
             "  Click \"Quit & Reopen\" in System Settings (only Capy restarts, not your terminal),"
         );
         println!("  or press Enter here after enabling to restart Capy automatically.");
+        let mut retry_count = 0u32;
         loop {
             if let Some(p) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
                 if p.screen_capture {
@@ -386,15 +447,24 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
             }
             match poll_stdin_enter(300)? {
                 Some(true) => {
-                    println!("  Restarting Capy to apply Screen Recording permission…");
+                    retry_count += 1;
+                    if retry_count >= 2 {
+                        println!("  Resetting stale Screen Recording entry and restarting Capy…");
+                        let _ = reset_stale_tcc("ScreenCapture");
+                    } else {
+                        println!("  Restarting Capy to apply Screen Recording permission…");
+                    }
                     stop_and_restart_daemon(paths)?;
+                    if retry_count >= 2 {
+                        let _ = request_daemon_screen_permission(&paths.pid_file);
+                    }
                     let updated = wait_for_daemon_permissions(paths, Duration::from_secs(3));
                     if updated.is_some_and(|p| p.screen_capture) {
                         println!("  ✓ Screen Recording enabled for Capy.");
                         break;
                     }
                     println!(
-                        "  Screen Recording is still off for Capy. Enable it in System Settings and press Enter to retry."
+                        "  Screen Recording is still off for Capy. Enable it in System Settings and press Enter to retry (press Enter again to reset stale macOS signature cache)."
                     );
                 }
                 Some(false) => {
@@ -919,6 +989,39 @@ pub(super) fn privacy_menu(paths: &CapyPaths, preview: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_commands_describe_independent_controls() {
+        for paused in [false, true] {
+            for running in [false, true] {
+                let mut report = Report {
+                    theme: Theme::plain(),
+                    lines: Vec::new(),
+                };
+                show_privacy_commands(&mut report, paused, running, false);
+                let has = |cmd: &str, effect: &str| {
+                    report
+                        .lines
+                        .iter()
+                        .any(|line| line.contains(cmd) && line.ends_with(effect))
+                };
+                let capture = if running {
+                    "Capture keeps running"
+                } else {
+                    "Capture stays stopped"
+                };
+                let access = if paused {
+                    "AI queries stay paused"
+                } else {
+                    "AI queries stay enabled"
+                };
+                assert_eq!(has("capy privacy pause", capture), !paused);
+                assert_eq!(has("capy privacy resume", capture), paused);
+                assert_eq!(has("capy stop", access), running);
+                assert_eq!(has("capy start", access), !running);
+            }
+        }
+    }
 
     #[test]
     fn privacy_starts_with_actions_and_only_offers_the_current_toggle() {
