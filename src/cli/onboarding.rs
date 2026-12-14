@@ -321,8 +321,8 @@ fn has_native_daemon_app() -> bool {
 }
 
 /// Non-blocking check for Enter on stdin using `poll(2)`.
-/// Returns `Ok(Some(true))` on Enter, `Ok(Some(false))` on EOF, `Ok(None)` on timeout.
-fn poll_stdin_enter(timeout_ms: i32) -> io::Result<Option<bool>> {
+/// Returns `Ok(Some(Some(line)))` on Enter, `Ok(Some(None))` on EOF, `Ok(None)` on timeout.
+fn poll_stdin_line(timeout_ms: i32) -> io::Result<Option<Option<String>>> {
     let mut pfd = libc::pollfd {
         fd: libc::STDIN_FILENO,
         events: libc::POLLIN,
@@ -341,7 +341,11 @@ fn poll_stdin_enter(timeout_ms: i32) -> io::Result<Option<bool>> {
     }
     let mut line = String::new();
     let n = io::stdin().lock().read_line(&mut line)?;
-    Ok(Some(n > 0))
+    if n == 0 {
+        Ok(Some(None))
+    } else {
+        Ok(Some(Some(line.trim().to_string())))
+    }
 }
 
 fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
@@ -392,7 +396,9 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
         let _ = request_daemon_accessibility_permission(&paths.pid_file);
         println!("\n  Step 1/2 · Accessibility");
         println!("  Enable Capy in System Settings → Privacy & Security → Accessibility.");
-        println!("  Already enabled after an upgrade? Press Enter to reset the cached macOS signature and re-prompt.");
+        println!(
+            "  Already enabled after an upgrade? Type `r` + Enter to reset stale macOS cache."
+        );
         print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
         io::stdout().flush()?;
         loop {
@@ -402,8 +408,8 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
                     break;
                 }
             }
-            match poll_stdin_enter(300)? {
-                Some(true) => {
+            match poll_stdin_line(300)? {
+                Some(Some(cmd)) if cmd.eq_ignore_ascii_case("r") => {
                     println!(
                         "\r  Resetting stale Accessibility entry for Capy and re-prompting…            "
                     );
@@ -415,7 +421,10 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
                     );
                     io::stdout().flush()?;
                 }
-                Some(false) => {
+                Some(Some(_)) => {
+                    let _ = request_daemon_permission_check(&paths.pid_file);
+                }
+                Some(None) => {
                     println!();
                     anyhow::bail!(
                         "Setup cancelled before Accessibility was enabled. Run `capy setup` to continue."
@@ -437,7 +446,7 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
             "  Click \"Quit & Reopen\" in System Settings (only Capy restarts, not your terminal),"
         );
         println!("  or press Enter here after enabling to restart Capy automatically.");
-        let mut retry_count = 0u32;
+        println!("  (If already enabled after an upgrade, type `r` + Enter to reset stale cache.)");
         loop {
             if let Some(p) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
                 if p.screen_capture {
@@ -445,29 +454,29 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
                     break;
                 }
             }
-            match poll_stdin_enter(300)? {
-                Some(true) => {
-                    retry_count += 1;
-                    if retry_count >= 2 {
-                        println!("  Resetting stale Screen Recording entry and restarting Capy…");
-                        let _ = reset_stale_tcc("ScreenCapture");
-                    } else {
-                        println!("  Restarting Capy to apply Screen Recording permission…");
-                    }
+            match poll_stdin_line(300)? {
+                Some(Some(cmd)) if cmd.eq_ignore_ascii_case("r") => {
+                    println!("  Resetting stale Screen Recording entry and restarting Capy…");
+                    let _ = reset_stale_tcc("ScreenCapture");
                     stop_and_restart_daemon(paths)?;
-                    if retry_count >= 2 {
-                        let _ = request_daemon_screen_permission(&paths.pid_file);
-                    }
+                    let _ = request_daemon_screen_permission(&paths.pid_file);
+                    println!(
+                        "  Now enable Capy in System Settings → Screen Recording, then press Enter."
+                    );
+                }
+                Some(Some(_)) => {
+                    println!("  Restarting Capy to apply Screen Recording permission…");
+                    stop_and_restart_daemon(paths)?;
                     let updated = wait_for_daemon_permissions(paths, Duration::from_secs(3));
                     if updated.is_some_and(|p| p.screen_capture) {
                         println!("  ✓ Screen Recording enabled for Capy.");
                         break;
                     }
                     println!(
-                        "  Screen Recording is still off for Capy. Enable it in System Settings and press Enter to retry (press Enter again to reset stale macOS signature cache)."
+                        "  Screen Recording is still off for Capy. Enable it in System Settings and press Enter (or type `r` + Enter to reset stale cache)."
                     );
                 }
-                Some(false) => {
+                Some(None) => {
                     anyhow::bail!(
                         "Setup cancelled before Screen Recording was enabled. Run `capy setup` to continue."
                     );
