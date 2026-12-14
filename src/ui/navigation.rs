@@ -476,6 +476,38 @@ impl Theme {
             }
         }
     }
+    /// Render a live-updating page that refreshes roughly every second until the
+    /// user presses Enter, Esc, or Q.
+    pub fn watch_page(
+        &self,
+        title: &str,
+        mut render: impl FnMut(usize) -> (Vec<String>, String),
+    ) -> Result<()> {
+        let _menu = MenuSession::enter()?;
+        let screen = Screen::enter()?;
+        loop {
+            let cols = terminal_columns();
+            let rows = terminal_rows();
+            let width = cols.saturating_sub(3);
+            let (body_lines, hint) = render(width);
+            let height = rows.saturating_sub(4).max(1);
+            let mut lines = vec![self.page_heading(title, cols), String::new()];
+            for line in body_lines.into_iter().take(height) {
+                lines.push(line);
+            }
+            while lines.len() < height + 2 {
+                lines.push(String::new());
+            }
+            lines.push(String::new());
+            lines.push(format!("  {}", self.dim(&clip(&hint, width))));
+            screen.draw(&lines.join("\x1b[K\r\n"))?;
+            if terminal::stdin_has_byte_within_ms(libc::STDIN_FILENO, 800) {
+                if matches!(read_key()?, Key::Open | Key::Back | Key::Quit) {
+                    return Ok(());
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

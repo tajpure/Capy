@@ -186,7 +186,10 @@ pub fn run(paths: &CapyPaths, cfg: Option<&Path>, data: Option<&Path>) -> Result
                         continue;
                     }
                     Ok(()) if matches!(id, "stop" | "shuttle") => {}
-                    Ok(()) if id == "setup" && paths.db_file.try_exists()? => focus = "",
+                    Ok(()) if id == "setup" && paths.db_file.try_exists()? => {
+                        focus = "";
+                        continue;
+                    }
                     Ok(()) => continue,
                     Err(e) => {
                         // A slow startup can finish even after the CLI's wait expires.

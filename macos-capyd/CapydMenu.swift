@@ -165,8 +165,8 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = status.title
         alert.informativeText = label(
-            "Check the app that started capture. If access is already enabled, verify that the listed app is the version you use. Capy will retry automatically.",
-            "请检查启动采集的应用。若开关已打开，请确认列表中的应用是当前使用的版本。Capy 会自动重试。")
+            "Enable Capy in System Settings → Privacy & Security. If access is already enabled, restart capture from this menu. Capy will retry automatically.",
+            "请在系统设置 → 隐私与安全性中为 Capy 开启权限。若开关已打开，请在此菜单中选择“重启采集”。Capy 会自动重试。")
         let settings = alert.addButton(withTitle: label("Open Settings", "打开设置"))
         settings.target = self
         settings.action = #selector(openPermissionSettings)

@@ -2,7 +2,7 @@
 
 本文集中说明 Capy 在本地加密、权限边界、AI 授权控制以及 CPU、内存与磁盘开销方面的设计与实测数据。
 
-[English](./security-and-performance.md) · [返回 README](../README.zh-CN.md) · [产品说明](./product-guide.zh-CN.md)
+[English](./security-and-performance.md) · [返回 README](../README.zh-CN.md)
 
 ---
 

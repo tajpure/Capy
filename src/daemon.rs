@@ -27,6 +27,9 @@ use std::time::{Duration, Instant, SystemTime};
 static SHOULD_TERMINATE: AtomicBool = AtomicBool::new(false);
 static FLUSH_REQUESTED: AtomicBool = AtomicBool::new(false);
 static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
+static REQUEST_SCREEN_PERMISSION: AtomicBool = AtomicBool::new(false);
+static REQUEST_AX_PERMISSION: AtomicBool = AtomicBool::new(false);
+static CHECK_PERMISSIONS: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_termination_signal(_sig: libc::c_int) {
     SHOULD_TERMINATE.store(true, Ordering::SeqCst);
@@ -47,6 +50,9 @@ fn install_signal_handlers() {
     SHOULD_TERMINATE.store(false, Ordering::SeqCst);
     FLUSH_REQUESTED.store(false, Ordering::SeqCst);
     RELOAD_REQUESTED.store(false, Ordering::SeqCst);
+    REQUEST_SCREEN_PERMISSION.store(false, Ordering::SeqCst);
+    REQUEST_AX_PERMISSION.store(false, Ordering::SeqCst);
+    CHECK_PERMISSIONS.store(false, Ordering::SeqCst);
     unsafe {
         libc::signal(
             libc::SIGTERM,
@@ -85,9 +91,20 @@ pub fn request_daemon_reload(pid_file: &Path) -> bool {
 pub fn request_daemon_stop(pid_file: &Path) -> Result<()> {
     control::send(pid_file, b'S')
 }
+pub fn request_daemon_accessibility_permission(pid_file: &Path) -> Result<()> {
+    control::send(pid_file, b'A')
+}
+pub fn request_daemon_screen_permission(pid_file: &Path) -> Result<()> {
+    control::send(pid_file, b'P')
+}
+pub fn request_daemon_permission_check(pid_file: &Path) -> Result<()> {
+    control::send(pid_file, b'C')
+}
 pub(crate) fn wake_for_maintenance(pid_file: &Path) -> Result<()> {
     control::send(pid_file, b'M')
 }
+
+pub use status::{read_daemon_permissions, DaemonStatusSnapshot};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TickOutcome {
@@ -105,8 +122,26 @@ pub enum TickOutcome {
     PermissionDenied,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupPermissionMode {
+    None,
+    CheckOnly,
+    PromptAll,
+}
+
 /// Shared startup path for capyd, services and capy start --foreground.
 pub fn run_capture(paths: CapyPaths, request_permissions: bool) -> Result<()> {
+    run_capture_with_mode(
+        paths,
+        if request_permissions {
+            StartupPermissionMode::PromptAll
+        } else {
+            StartupPermissionMode::None
+        },
+    )
+}
+
+pub fn run_capture_with_mode(paths: CapyPaths, mode: StartupPermissionMode) -> Result<()> {
     crate::macos_apps::ensure_menu_bar(&paths);
     let mut status = Heartbeat::default();
     status.publish(&paths.data_dir, State::Starting, 0);
@@ -115,7 +150,7 @@ pub fn run_capture(paths: CapyPaths, request_permissions: bool) -> Result<()> {
         status.publish(&paths.data_dir, State::StartupFailed, 0);
     })?;
     let provider = crate::bridge::MacOSCaptureProvider::new();
-    DaemonEngine::new(config, paths, db, provider).run_loop(request_permissions)
+    DaemonEngine::new(config, paths, db, provider).run_loop(mode)
 }
 
 type WindowKey = (String, String, Option<String>, Option<u32>, Option<String>);
@@ -673,10 +708,10 @@ impl<P: CaptureProvider> DaemonEngine<P> {
     }
 
     pub fn run_forever(&mut self) -> Result<()> {
-        self.run_loop(false)
+        self.run_loop(StartupPermissionMode::None)
     }
 
-    fn run_loop(&mut self, request_permissions: bool) -> Result<()> {
+    fn run_loop(&mut self, permission_mode: StartupPermissionMode) -> Result<()> {
         self.paths.ensure_dirs()?;
         let lease = crate::maintenance::CaptureLease::acquire(&self.paths)?;
         install_signal_handlers();
@@ -696,10 +731,17 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         heartbeat.publish(&self.paths.data_dir, State::Starting, 0);
         // Only the winning owner may prompt. Background launches, status
         // polling and permission retries must never present a system dialog.
-        let mut state = State::start(
-            request_permissions,
-            crate::bridge::MacOSCaptureProvider::request_permission_status,
-        );
+        let mut state = match permission_mode {
+            StartupPermissionMode::PromptAll => State::start(
+                true,
+                crate::bridge::MacOSCaptureProvider::request_permission_status,
+            ),
+            StartupPermissionMode::CheckOnly => match self.provider.check_permissions() {
+                Ok(perms) if !perms.all_granted() => State::PermissionDenied(Some(perms)),
+                _ => State::Starting,
+            },
+            StartupPermissionMode::None => State::Starting,
+        };
         if state.waiting_for_permission() {
             heartbeat.publish(&self.paths.data_dir, state, 0);
             eprintln!("[capyd] Waiting for capture permission.");
@@ -729,6 +771,24 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                 self.reload_config_if_needed(true, Local::now().timestamp());
                 next_tick = Instant::now();
             }
+            let ask_ax = REQUEST_AX_PERMISSION.swap(false, Ordering::SeqCst);
+            let ask_screen = REQUEST_SCREEN_PERMISSION.swap(false, Ordering::SeqCst);
+            let check_perms = CHECK_PERMISSIONS.swap(false, Ordering::SeqCst);
+            if ask_ax || ask_screen || check_perms {
+                if ask_ax {
+                    let _ = crate::bridge::MacOSCaptureProvider::request_accessibility_permission();
+                }
+                if ask_screen {
+                    let _ = crate::bridge::MacOSCaptureProvider::request_screen_permission();
+                }
+                if let Ok(perms) = self.provider.check_permissions() {
+                    if !perms.all_granted() {
+                        state = State::PermissionDenied(Some(perms));
+                        heartbeat.publish(&self.paths.data_dir, state, self.metrics.commit.calls);
+                    }
+                }
+                next_tick = Instant::now();
+            }
             let now = Instant::now();
             if now >= next_tick || event_due.is_some_and(|time| now >= time) {
                 event_due = None;
@@ -751,7 +811,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                     ms = ms.max(10_000);
                 }
                 if state.waiting_for_permission() {
-                    ms = ms.min(3000);
+                    ms = ms.min(1000);
                 }
                 // Give a Space switch, transient overlay or page transition
                 // one chance to settle without increasing steady-state polling.

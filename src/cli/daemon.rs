@@ -2,8 +2,10 @@ use anyhow::{bail, Context, Result};
 use capy::bridge::MacOSCaptureProvider;
 use capy::config::CapyPaths;
 use capy::daemon::{
-    active_daemon_pid, process_resource_usage, process_rss_bytes, read_running_pid,
-    rotate_log_if_oversized, run_capture, MAX_DAEMON_LOG_BYTES,
+    active_daemon_pid, process_resource_usage, process_rss_bytes, read_daemon_permissions,
+    read_running_pid, request_daemon_accessibility_permission, request_daemon_screen_permission,
+    rotate_log_if_oversized, run_capture, DaemonStatusSnapshot, StartupPermissionMode,
+    MAX_DAEMON_LOG_BYTES,
 };
 use capy::db::{dir_size_bytes, CapyDb};
 use capy::ui::{fmt_int, human_bytes, human_duration_secs, shorten_home, MenuSession, Theme};
@@ -30,29 +32,53 @@ pub(super) fn resolve_sibling_capyd() -> Result<PathBuf> {
 
 // Keychain access and database migrations precede the locked PID file.
 // A live child alone doesn't mean the control FIFO is ready.
-fn wait_for_start(child: &mut Child, paths: &CapyPaths, timeout: Duration) -> Result<i32> {
+fn wait_for_start(
+    mut child: Option<&mut Child>,
+    paths: &CapyPaths,
+    timeout: Duration,
+    launched_at_ts: i64,
+) -> Result<i32> {
     let started = Instant::now();
     let interactive = io::stdout().is_terminal();
     let mut displayed = None;
     loop {
-        let exited = child.try_wait().context("Failed to check daemon startup")?;
+        let exited = match child.as_deref_mut() {
+            Some(c) => c.try_wait().context("Failed to check daemon startup")?,
+            None => None,
+        };
         // Another concurrent start may have won the lock while our child exited.
         if let Some(pid) = read_running_pid(&paths.pid_file) {
             return Ok(pid);
         }
         if let Some(status) = exited {
+            let pid = child.as_deref().map_or(0, Child::id);
             bail!(
                 "Daemon exited before startup (PID {}, {status}). Check {}",
-                child.id(),
+                pid,
                 paths.log_file.display()
             );
         }
+        if child.is_none() {
+            if let Some(snap) = DaemonStatusSnapshot::read(&paths.data_dir) {
+                if snap.state == "startup_failed" && snap.updated_at >= launched_at_ts {
+                    bail!(
+                        "Capy failed to start (PID {}). Check {}",
+                        snap.pid,
+                        paths.log_file.display()
+                    );
+                }
+            }
+        }
         let elapsed = started.elapsed();
         if elapsed >= timeout {
+            let pid_info = child
+                .as_deref()
+                .map(|c| format!(" (PID {})", c.id()))
+                .unwrap_or_default();
             bail!(
-                "Daemon is still starting after {}s (PID {}). Check capy status and {}",
+                "Daemon is still starting after {}s{}. Check capy status and {}",
                 elapsed.as_secs(),
-                child.id(),
+                pid_info,
                 paths.log_file.display()
             );
         }
@@ -65,34 +91,35 @@ fn wait_for_start(child: &mut Child, paths: &CapyPaths, timeout: Duration) -> Re
     }
 }
 
-pub(super) fn cmd_start(
+/// Start the background capture daemon (preferring `Capy.app` via LaunchServices on macOS
+/// so TCC attributes permissions to Capy rather than the calling terminal).
+pub(super) fn start_daemon_background(
     paths: &CapyPaths,
     custom_cfg: Option<&Path>,
     custom_data: Option<&Path>,
-    foreground: bool,
-    request_permissions: bool,
-) -> Result<()> {
-    let ui = Theme::detect();
-    if let Some(pid) = active_daemon_pid(&paths.pid_file) {
-        // A normal repeated start stays a no-op. Keep the explicit retry for
-        // callers that already have a daemon running.
-        if request_permissions {
-            let _ = MacOSCaptureProvider::request_required_permissions();
-        }
-        capy::macos_apps::ensure_menu_bar(paths);
-        println!(
-            "  {} {}",
-            ui.bold("Capy is already running"),
-            ui.dim(&format!("(PID {pid})."))
-        );
-        return Ok(());
-    }
-
+    permission_mode: StartupPermissionMode,
+) -> Result<i32> {
     paths.ensure_dirs()?;
-    if foreground {
-        return run_capture(paths.clone(), true);
+    let launched_at_ts = Local::now().timestamp();
+
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("CAPY_NO_APP_LAUNCH").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        if let Ok(app) = capy::macos_apps::locate_daemon_app() {
+            capy::macos_apps::launch_daemon_app(
+                &app,
+                paths,
+                custom_cfg,
+                custom_data,
+                permission_mode,
+            )?;
+            let ready = wait_for_start(None, paths, Duration::from_secs(30), launched_at_ts);
+            if io::stdout().is_terminal() {
+                print!("\r\x1b[2K");
+                io::stdout().flush()?;
+            }
+            return ready;
+        }
     }
-    let config = paths.initialize_config()?;
 
     let capyd_bin = resolve_sibling_capyd()?;
     rotate_log_if_oversized(&paths.log_file, MAX_DAEMON_LOG_BYTES);
@@ -113,8 +140,16 @@ pub(super) fn cmd_start(
     if capyd_bin.file_name().and_then(|s| s.to_str()) != Some("capyd") {
         cmd.arg("start").arg("--foreground");
     } else {
-        // Ask from the process that will actually capture the screen and windows.
-        cmd.arg("--request-permissions");
+        match permission_mode {
+            StartupPermissionMode::PromptAll => {
+                // Ask from the process that will actually capture the screen and windows.
+                cmd.arg("--request-permissions");
+            }
+            StartupPermissionMode::CheckOnly => {
+                cmd.arg("--check-permissions");
+            }
+            StartupPermissionMode::None => {}
+        }
     }
 
     cmd.stdin(Stdio::null())
@@ -132,18 +167,79 @@ pub(super) fn cmd_start(
         .spawn()
         .with_context(|| format!("Failed to launch daemon {}", capyd_bin.display()))?;
 
-    let ready = wait_for_start(&mut child, paths, Duration::from_secs(30));
+    let ready = wait_for_start(
+        Some(&mut child),
+        paths,
+        Duration::from_secs(30),
+        launched_at_ts,
+    );
     if io::stdout().is_terminal() {
         print!("\r\x1b[2K");
         io::stdout().flush()?;
     }
-    let active_pid = ready?;
-    let perms = MacOSCaptureProvider::check_permissions_static().unwrap_or(
-        capy::bridge::PermissionStatus {
+    ready
+}
+
+pub(super) fn wait_for_daemon_permissions(
+    paths: &CapyPaths,
+    timeout: Duration,
+) -> Option<capy::bridge::PermissionStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(perms) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
+            return Some(perms);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+pub(super) fn cmd_start(
+    paths: &CapyPaths,
+    custom_cfg: Option<&Path>,
+    custom_data: Option<&Path>,
+    foreground: bool,
+    request_permissions: bool,
+) -> Result<()> {
+    let ui = Theme::detect();
+    if let Some(pid) = active_daemon_pid(&paths.pid_file) {
+        // A normal repeated start stays a no-op. Keep the explicit retry for
+        // callers that already have a daemon running.
+        if request_permissions {
+            let sent = request_daemon_accessibility_permission(&paths.pid_file).is_ok()
+                && request_daemon_screen_permission(&paths.pid_file).is_ok();
+            if !sent {
+                let _ = MacOSCaptureProvider::request_required_permissions();
+            }
+        }
+        capy::macos_apps::ensure_menu_bar(paths);
+        println!(
+            "  {} {}",
+            ui.bold("Capy is already running"),
+            ui.dim(&format!("(PID {pid})."))
+        );
+        return Ok(());
+    }
+
+    paths.ensure_dirs()?;
+    if foreground {
+        return run_capture(paths.clone(), true);
+    }
+    let config = paths.initialize_config()?;
+    let active_pid = start_daemon_background(
+        paths,
+        custom_cfg,
+        custom_data,
+        StartupPermissionMode::PromptAll,
+    )?;
+    let perms = wait_for_daemon_permissions(paths, Duration::from_millis(800))
+        .or_else(|| MacOSCaptureProvider::check_permissions_static().ok())
+        .unwrap_or(capy::bridge::PermissionStatus {
             screen_capture: false,
             accessibility: false,
-        },
-    );
+        });
 
     let needs_permission = !perms.all_granted();
     if MenuSession::active() && !needs_permission {
@@ -289,12 +385,21 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
         .saturating_add(log_bytes);
     let other_storage_bytes = total_storage_bytes.saturating_sub(accounted_bytes);
 
-    let perms = MacOSCaptureProvider::check_permissions_static().unwrap_or(
-        capy::bridge::PermissionStatus {
+    let perms = read_daemon_permissions(&paths.data_dir, &paths.pid_file)
+        .or_else(|| MacOSCaptureProvider::check_permissions_static().ok())
+        .unwrap_or(capy::bridge::PermissionStatus {
             screen_capture: false,
             accessibility: false,
-        },
-    );
+        });
+    let mcp_verification = capy::mcp::load_mcp_verification(&paths.db_file);
+    let configured_clients = dirs::home_dir()
+        .map(|home| {
+            capy::init::discover_mcp_clients(&home)
+                .into_iter()
+                .filter(|c| c.mcp_enabled)
+                .count()
+        })
+        .unwrap_or(0);
 
     if as_json {
         let metrics = running_pid
@@ -318,6 +423,7 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
             "work_schedule": config.work_schedule,
             "capture_interval_ms": config.capture_interval_ms,
             "permissions": perms,
+            "mcp_verification": mcp_verification,
             "stats": stats,
             "resources": {
                 "process": proc_usage,
@@ -391,6 +497,41 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
         "Permissions",
         &format!("{}{}{}", screen_perm, ui.dot_sep(), ax_perm),
     );
+
+    let mcp_summary = if let Some(client) = mcp_verification.last_verified_client.as_deref() {
+        let tool_note = mcp_verification
+            .last_verified_tool
+            .as_deref()
+            .map(|t| format!(" · {t}"))
+            .unwrap_or_default();
+        format!(
+            "{} {}{}",
+            ui.check_ok(&format!("Verified ({client}{tool_note})")),
+            ui.dot_sep(),
+            ui.dim(&format!("{configured_clients} configured"))
+        )
+    } else if mcp_verification.last_connected_at.is_some() {
+        format!(
+            "{}{}{}",
+            ui.amber("◷ Connected · waiting for first query"),
+            ui.dot_sep(),
+            ui.dim(&format!("{configured_clients} configured"))
+        )
+    } else if configured_clients > 0 {
+        format!(
+            "{}{}{}",
+            ui.amber(&format!("{configured_clients} configured")),
+            ui.dot_sep(),
+            ui.dim("not verified yet")
+        )
+    } else {
+        format!(
+            "{} {}",
+            ui.dim("○"),
+            ui.dim("None configured (open Agent access)")
+        )
+    };
+    report.kv("AI clients", &mcp_summary);
 
     report.kv(
         "Today",

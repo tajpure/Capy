@@ -121,6 +121,39 @@ impl Heartbeat {
     }
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct DaemonStatusSnapshot {
+    pub pid: i32,
+    pub state: String,
+    pub permissions: Option<PermissionStatus>,
+    pub updated_at: i64,
+}
+
+impl DaemonStatusSnapshot {
+    pub fn read(data_dir: &Path) -> Option<Self> {
+        let raw = fs::read(data_dir.join("capyd-status.json")).ok()?;
+        serde_json::from_slice(&raw).ok()
+    }
+}
+
+/// Read the capture daemon's own TCC permission state from `capyd-status.json`.
+/// Returns `None` when the daemon is not running or has not yet reported its state.
+pub fn read_daemon_permissions(data_dir: &Path, pid_file: &Path) -> Option<PermissionStatus> {
+    let pid = super::read_running_pid(pid_file)?;
+    let snapshot = DaemonStatusSnapshot::read(data_dir)?;
+    if snapshot.pid != pid {
+        return None;
+    }
+    match snapshot.state.as_str() {
+        "permission_denied" => snapshot.permissions,
+        "starting" | "startup_failed" | "stopped" => None,
+        _ => Some(PermissionStatus {
+            screen_capture: true,
+            accessibility: true,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

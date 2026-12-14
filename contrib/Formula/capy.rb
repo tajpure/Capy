@@ -12,6 +12,7 @@ class Capy < Formula
 
   def install
     bin.install "capy", "capyd"
+    libexec.install "Capy.app" if File.directory?("Capy.app")
     libexec.install "CapydMenu.app" if File.directory?("CapydMenu.app")
     libexec.install "CapyShuttle.app" if File.directory?("CapyShuttle.app")
   end
@@ -29,7 +30,7 @@ class Capy < Formula
   end
 
   service do
-    run [opt_bin/"capyd"]
+    run [opt_libexec/"Capy.app/Contents/MacOS/capyd"]
     keep_alive true
     process_type :background
     log_path var/"log/capyd.log"

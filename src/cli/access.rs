@@ -1,27 +1,65 @@
 use crate::cli::daemon::resolve_sibling_capyd;
 use anyhow::{anyhow, Result};
 use capy::config::CapyPaths;
-use capy::init::{configure_mcp_clients, discover_mcp_clients, mcp_snippet};
-use capy::ui::{shorten_home, MultiSelectItem, Theme};
+use capy::init::{
+    client_next_step, configure_mcp_clients, discover_mcp_clients, mcp_snippet, AgentInitOutcome,
+};
+use capy::mcp::{load_mcp_verification, McpVerificationState};
+use capy::ui::{shorten_home, ClientPickerItem, Theme};
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
 pub(super) const ACCESS_TITLE: &str = "Agent access";
 
-fn print_agent_list(ui: &Theme, discovered: &[capy::init::AgentClientStatus]) {
+pub(super) struct AccessSelectionResult {
+    pub configured: Vec<AgentInitOutcome>,
+    pub revoked: Vec<AgentInitOutcome>,
+}
+
+fn client_status_text(
+    c: &capy::init::AgentClientStatus,
+    verification: &McpVerificationState,
+) -> &'static str {
+    if c.mcp_enabled {
+        if let Some(activity) = verification.match_client(&c.id, &c.agent_name) {
+            if activity.last_tool_call_at.is_some() {
+                return "verified";
+            }
+            if activity.initialized_at.is_some() {
+                return "connected (unverified)";
+            }
+        }
+        "configured (unverified)"
+    } else if c.detected {
+        "detected"
+    } else {
+        "not detected"
+    }
+}
+
+fn print_agent_list(
+    ui: &Theme,
+    discovered: &[capy::init::AgentClientStatus],
+    verification: &McpVerificationState,
+) {
     ui.print_section("AI Clients (MCP Access)");
     for (idx, c) in discovered.iter().enumerate() {
         let name = format!("{:<19}", c.agent_name);
         let slug = format!("{:<15}", c.id);
-        let state = if c.mcp_enabled {
-            ui.green("configured")
+        let status = client_status_text(c, verification);
+        let state = if status == "verified" {
+            ui.green("verified")
+        } else if c.mcp_enabled {
+            ui.amber(status)
         } else if c.detected {
-            ui.amber("detected (not granted)")
+            ui.dim("detected (not granted)")
         } else {
             ui.dim("not detected")
         };
-        let icon = if c.mcp_enabled {
+        let icon = if status == "verified" {
             ui.green("✓")
+        } else if c.mcp_enabled {
+            ui.amber("◐")
         } else if c.detected {
             ui.accent("○")
         } else {
@@ -74,18 +112,21 @@ pub(super) fn cmd_agents(
         println!("{}", serde_json::to_string_pretty(&discovered)?);
         return Ok(());
     }
+    let paths = CapyPaths::resolve(config, data)?;
+    let verification = load_mcp_verification(&paths.db_file);
     let ui = Theme::detect();
     ui.print_header("Capy Agents", "AI clients & MCP access status");
-    print_agent_list(&ui, &discovered);
+    print_agent_list(&ui, &discovered, &verification);
     print_access_hints(&ui);
     Ok(())
 }
 
-pub(super) fn cmd_mcp_access(
+pub(super) fn pick_and_apply_mcp_access(
     paths: &CapyPaths,
     custom_cfg: Option<&Path>,
     custom_data: Option<&Path>,
-) -> Result<()> {
+    first_run: bool,
+) -> Result<AccessSelectionResult> {
     let home = dirs::home_dir().ok_or_else(|| anyhow!("Cannot resolve user home directory"))?;
     let mcp_bin = resolve_sibling_capyd()?;
     let mut discovered = discover_mcp_clients(&home);
@@ -96,52 +137,82 @@ pub(super) fn cmd_mcp_access(
             c.agent_name.to_ascii_lowercase(),
         )
     });
+    let verification = load_mcp_verification(&paths.db_file);
 
     let ui = Theme::detect();
     if !capy::ui::MenuSession::active() {
-        ui.print_header("Capy Agents", "Manage MCP access for AI clients");
+        ui.print_header(
+            if first_run {
+                "Connect an AI client"
+            } else {
+                "Capy Agents"
+            },
+            if first_run {
+                "Choose one client to start (you can add more later)"
+            } else {
+                "Manage MCP access for AI clients"
+            },
+        );
     }
-    println!("  Agents may send results to their AI provider.");
+    if first_run {
+        println!("  Pick one AI client you use right now; you can add more anytime in Agent access.");
+    } else {
+        println!("  Agents may send search results to their AI provider.");
+    }
     if capy::mcp::access_paused(&paths.db_file) {
         println!("  Agent access stays paused until you resume it.");
     }
 
     if !io::stdin().is_terminal() {
-        print_agent_list(&ui, &discovered);
+        print_agent_list(&ui, &discovered, &verification);
         println!(
             "\n  {}",
             ui.dim("No AI client configs were modified (explicit opt-in required).")
         );
         print_access_hints(&ui);
-        return Ok(());
+        return Ok(AccessSelectionResult {
+            configured: Vec::new(),
+            revoked: Vec::new(),
+        });
     }
 
-    ui.print_section_with_meta("Agents", "Other MCP clients · capy agents --snippet");
-    let mut picker_items: Vec<MultiSelectItem> = discovered
+    let detected_count = discovered
         .iter()
-        .map(|c| {
-            let status_tag = if c.mcp_enabled {
-                "configured"
-            } else if c.detected {
-                "detected"
-            } else {
-                "not detected"
-            };
-            MultiSelectItem {
-                label: format!("{:<19}", c.agent_name),
-                detail: format!("{status_tag:<12}  {}", shorten_home(&c.config_path)),
-                detected: c.detected || c.mcp_enabled,
-                selected: c.mcp_enabled,
-            }
+        .filter(|c| c.detected || c.mcp_enabled)
+        .count();
+    let section_meta = if detected_count > 0 && detected_count < discovered.len() {
+        format!(
+            "Showing {detected_count} detected · press f for all {} · capy agents --snippet",
+            discovered.len()
+        )
+    } else {
+        "Other MCP clients · capy agents --snippet".to_string()
+    };
+    ui.print_section_with_meta("Agents", &section_meta);
+
+    let mut picker_items: Vec<ClientPickerItem> = discovered
+        .iter()
+        .map(|c| ClientPickerItem {
+            label: c.agent_name.clone(),
+            status: client_status_text(c, &verification).to_string(),
+            config_path: shorten_home(&c.config_path),
+            detected: c.detected || c.mcp_enabled,
+            initially_selected: c.mcp_enabled,
+            selected: c.mcp_enabled,
         })
         .collect();
 
-    let Some(final_selection) = ui.prompt_multi_select(&mut picker_items)? else {
-        println!(
-            "  {}",
-            ui.dim("Cancelled. No AI client configs were modified.")
-        );
-        return Ok(());
+    let Some(final_selection) = ui.prompt_client_picker(&mut picker_items, true)? else {
+        if !first_run {
+            println!(
+                "  {}",
+                ui.dim("Cancelled. No AI client configs were modified.")
+            );
+        }
+        return Ok(AccessSelectionResult {
+            configured: Vec::new(),
+            revoked: Vec::new(),
+        });
     };
 
     let mut grant_ids: Vec<String> = Vec::new();
@@ -155,11 +226,16 @@ pub(super) fn cmd_mcp_access(
     }
 
     if grant_ids.is_empty() && revoke_ids.is_empty() {
-        println!(
-            "  {}",
-            ui.dim("No changes selected. AI client configs were left untouched.")
-        );
-        return Ok(());
+        if !first_run {
+            println!(
+                "  {}",
+                ui.dim("No changes selected. AI client configs were left untouched.")
+            );
+        }
+        return Ok(AccessSelectionResult {
+            configured: Vec::new(),
+            revoked: Vec::new(),
+        });
     }
 
     let outcomes = configure_mcp_clients(
@@ -172,48 +248,83 @@ pub(super) fn cmd_mcp_access(
         false,
     )?;
 
-    ui.open_page(&format!("{ACCESS_TITLE}  /  Changes"))?;
-    let mut changed_count = 0;
-    for o in &outcomes {
-        let name = format!("{:<19}", o.agent_name);
-        match o.action.as_str() {
-            "configured" => {
-                changed_count += 1;
-                println!(
-                    "  {} {}  {}{}{}",
-                    ui.green("✓"),
-                    ui.bold(&name),
-                    ui.green("Access added"),
-                    ui.dot_sep(),
-                    ui.dim(&shorten_home(&o.config_path))
-                );
-            }
-            "revoked" => {
-                changed_count += 1;
-                println!(
-                    "  {} {}  {}{}{}",
-                    ui.amber("−"),
-                    ui.bold(&name),
-                    ui.amber("Access removed"),
-                    ui.dot_sep(),
-                    ui.dim(&shorten_home(&o.config_path))
-                );
-            }
-            _ => continue,
-        }
+    let configured: Vec<AgentInitOutcome> = outcomes
+        .iter()
+        .filter(|o| o.action == "configured")
+        .cloned()
+        .collect();
+    let revoked: Vec<AgentInitOutcome> = outcomes
+        .iter()
+        .filter(|o| o.action == "revoked")
+        .cloned()
+        .collect();
+
+    Ok(AccessSelectionResult {
+        configured,
+        revoked,
+    })
+}
+
+pub(super) fn cmd_mcp_access(
+    paths: &CapyPaths,
+    custom_cfg: Option<&Path>,
+    custom_data: Option<&Path>,
+) -> Result<()> {
+    let result = pick_and_apply_mcp_access(paths, custom_cfg, custom_data, false)?;
+    if result.configured.is_empty() && result.revoked.is_empty() {
+        return Ok(());
     }
 
-    if changed_count > 0 {
+    let ui = Theme::detect();
+    ui.open_page(&format!("{ACCESS_TITLE}  /  Changes"))?;
+    for o in &result.configured {
+        let name = format!("{:<19}", o.agent_name);
         println!(
-            "\n  {} {}",
+            "  {} {}  {}{}{}",
             ui.green("✓"),
-            ui.bold("Configuration saved. Restart the updated AI clients to apply changes.")
+            ui.bold(&name),
+            ui.green("Config written"),
+            ui.dot_sep(),
+            ui.dim(&shorten_home(&o.config_path))
         );
-        if grant_ids.iter().any(|id| id == "codex") {
+    }
+    for o in &result.revoked {
+        let name = format!("{:<19}", o.agent_name);
+        println!(
+            "  {} {}  {}{}{}",
+            ui.amber("−"),
+            ui.bold(&name),
+            ui.amber("Access removed"),
+            ui.dot_sep(),
+            ui.dim(&shorten_home(&o.config_path))
+        );
+    }
+
+    if !result.configured.is_empty() {
+        println!();
+        if result.configured.len() == 1 {
+            let client = &result.configured[0];
             println!(
-                "  Codex: open a new chat after restart and try Capy's get_timeline_overview."
+                "  {} {}",
+                ui.accent_bold("Next step:"),
+                client_next_step(&client.id, &client.agent_name)
             );
+        } else {
+            println!(
+                "  {} {}",
+                ui.accent_bold("Next step:"),
+                "Restart the updated AI clients, open a new chat, and ask: \"What was I just working on?\""
+            );
+            for client in &result.configured {
+                if client.id == "codex" {
+                    println!("  Codex: {}", client_next_step(&client.id, &client.agent_name));
+                }
+            }
         }
+        println!(
+            "  {}",
+            ui.dim("Status will update to verified after the first MCP query succeeds (`capy status`).")
+        );
     }
     ui.wait_for_back("Home")?;
     Ok(())

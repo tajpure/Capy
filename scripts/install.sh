@@ -92,7 +92,7 @@ main() {
   mkdir -p "$INSTALL_DIR"
   install -m 755 "${tmp_dir}/capy" "${INSTALL_DIR}/capy"
   install -m 755 "${tmp_dir}/capyd" "${INSTALL_DIR}/capyd"
-  for app in CapydMenu.app CapyShuttle.app; do
+  for app in Capy.app CapydMenu.app CapyShuttle.app; do
     if [ -d "${tmp_dir}/${app}" ]; then
       rm -rf "${INSTALL_DIR}/${app}"
       cp -R "${tmp_dir}/${app}" "${INSTALL_DIR}/${app}"

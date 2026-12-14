@@ -9,7 +9,7 @@ mod clients;
 mod formats;
 
 use clients::CLIENTS;
-pub use clients::{normalize_client_id, SUPPORTED_CLIENT_IDS};
+pub use clients::{client_next_step, normalize_client_id, SUPPORTED_CLIENT_IDS};
 use formats::ConfigFormat;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

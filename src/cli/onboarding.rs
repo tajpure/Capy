@@ -1,18 +1,25 @@
 //! Commands that must also work before first launch, without creating a database.
-use crate::cli::{cmd_mcp_access, cmd_start, ensure_initialized, local_midnight, prompt_line};
+use crate::cli::access::{pick_and_apply_mcp_access, AccessSelectionResult};
+use crate::cli::daemon::{start_daemon_background, wait_for_daemon_permissions};
+use crate::cli::{cmd_start, ensure_initialized, local_midnight, prompt_line};
 use anyhow::{Context, Result};
-use capy::bridge::MacOSCaptureProvider;
+use capy::bridge::{MacOSCaptureProvider, PermissionStatus};
 use capy::config::{CaptureMode, CapyConfig, CapyPaths};
-use capy::daemon::active_daemon_pid;
+use capy::daemon::{
+    active_daemon_pid, read_daemon_permissions, read_running_pid,
+    request_daemon_accessibility_permission, request_daemon_permission_check,
+    request_daemon_screen_permission, request_daemon_stop, StartupPermissionMode,
+};
 use capy::db::CapyDb;
-use capy::init::discover_mcp_clients;
-use capy::mcp::pause_marker;
+use capy::init::{client_next_step, discover_mcp_clients};
+use capy::mcp::{load_mcp_verification, pause_marker};
 use capy::ui::{human_bytes, shorten_home, MenuSession, Report, SelectMenuItem, Theme};
 use chrono::Local;
 use clap::ValueEnum;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
-use std::io::{self, IsTerminal};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 pub(super) const PRIVACY_TITLE: &str = "Privacy";
 
@@ -258,6 +265,190 @@ pub fn privacy(paths: &CapyPaths, action: Option<PrivacyAction>, as_json: bool) 
     Ok(())
 }
 
+fn host_terminal_label() -> String {
+    match std::env::var("TERM_PROGRAM").ok().as_deref() {
+        Some("iTerm.app") => "iTerm2".into(),
+        Some("Apple_Terminal") => "Terminal".into(),
+        Some("vscode") => "VS Code".into(),
+        Some("WarpTerminal") => "Warp".into(),
+        Some("WezTerm") => "WezTerm".into(),
+        Some("ghostty") => "Ghostty".into(),
+        Some(other) if !other.is_empty() => other.trim_end_matches(".app").into(),
+        _ => "your terminal".into(),
+    }
+}
+
+fn has_native_daemon_app() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("CAPY_NO_APP_LAUNCH").as_deref() != Some(std::ffi::OsStr::new("1"))
+            && capy::macos_apps::locate_daemon_app().is_ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Non-blocking check for Enter on stdin using `poll(2)`.
+/// Returns `Ok(Some(true))` on Enter, `Ok(Some(false))` on EOF, `Ok(None)` on timeout.
+fn poll_stdin_enter(timeout_ms: i32) -> io::Result<Option<bool>> {
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if ret < 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            return Ok(None);
+        }
+        return Err(err);
+    }
+    if ret == 0 {
+        return Ok(None);
+    }
+    let mut line = String::new();
+    let n = io::stdin().lock().read_line(&mut line)?;
+    Ok(Some(n > 0))
+}
+
+fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
+    if read_running_pid(&paths.pid_file).is_some() {
+        let _ = request_daemon_stop(&paths.pid_file);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while read_running_pid(&paths.pid_file).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    }
+    start_daemon_background(
+        paths,
+        Some(&paths.config_file),
+        Some(&paths.data_dir),
+        StartupPermissionMode::CheckOnly,
+    )?;
+    Ok(())
+}
+
+fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
+    ensure_initialized(paths)?;
+    if active_daemon_pid(&paths.pid_file).is_none() {
+        start_daemon_background(
+            paths,
+            Some(&paths.config_file),
+            Some(&paths.data_dir),
+            StartupPermissionMode::CheckOnly,
+        )?;
+    }
+    let _ = request_daemon_permission_check(&paths.pid_file);
+    let mut perms = wait_for_daemon_permissions(paths, Duration::from_secs(3)).unwrap_or(
+        capy::bridge::PermissionStatus {
+            screen_capture: false,
+            accessibility: false,
+        },
+    );
+
+    if !perms.accessibility {
+        let _ = request_daemon_accessibility_permission(&paths.pid_file);
+        println!("\n  Step 1/2 · Accessibility");
+        println!(
+            "  Enable Capy in System Settings → Privacy & Security → Accessibility."
+        );
+        print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
+        io::stdout().flush()?;
+        loop {
+            std::thread::sleep(Duration::from_millis(350));
+            if let Some(p) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
+                perms = p;
+                if perms.accessibility {
+                    break;
+                }
+            }
+        }
+        println!("\r  ✓ Accessibility enabled for Capy.                                              ");
+    }
+
+    if !perms.screen_capture {
+        let _ = request_daemon_screen_permission(&paths.pid_file);
+        println!("\n  Step 2/2 · Screen Recording");
+        println!(
+            "  Enable Capy in System Settings → Privacy & Security → Screen Recording."
+        );
+        println!(
+            "  Click \"Quit & Reopen\" in System Settings (only Capy restarts, not your terminal),"
+        );
+        println!("  or press Enter here after enabling to restart Capy automatically.");
+        loop {
+            if let Some(p) = read_daemon_permissions(&paths.data_dir, &paths.pid_file) {
+                if p.screen_capture {
+                    println!("  ✓ Screen Recording enabled for Capy.");
+                    break;
+                }
+            }
+            match poll_stdin_enter(300)? {
+                Some(true) => {
+                    println!("  Restarting Capy to apply Screen Recording permission…");
+                    stop_and_restart_daemon(paths)?;
+                    let updated = wait_for_daemon_permissions(paths, Duration::from_secs(3));
+                    if updated.is_some_and(|p| p.screen_capture) {
+                        println!("  ✓ Screen Recording enabled for Capy.");
+                        break;
+                    }
+                    println!(
+                        "  Screen Recording is still off for Capy. Enable it in System Settings and press Enter to retry."
+                    );
+                }
+                Some(false) => {
+                    anyhow::bail!(
+                        "Setup cancelled before Screen Recording was enabled. Run `capy setup` to continue."
+                    );
+                }
+                None => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn setup_terminal_fallback_permissions(paths: &CapyPaths) -> Result<()> {
+    let host = host_terminal_label();
+    let mut permissions = MacOSCaptureProvider::check_permissions_static()?;
+    if !permissions.accessibility {
+        let _ = MacOSCaptureProvider::request_accessibility_permission();
+        println!("\n  Step 1/2 · Accessibility");
+        println!(
+            "  Enable {host} in System Settings → Privacy & Security → Accessibility."
+        );
+        print!("  Waiting for Accessibility (takes effect immediately, Ctrl-C to cancel)…");
+        io::stdout().flush()?;
+        loop {
+            std::thread::sleep(Duration::from_millis(350));
+            permissions = MacOSCaptureProvider::check_permissions_static()?;
+            if permissions.accessibility {
+                break;
+            }
+        }
+        println!("\r  ✓ Accessibility enabled.                                                       ");
+    }
+    let has_screen =
+        permissions.screen_capture || MacOSCaptureProvider::request_screen_permission();
+    if !has_screen {
+        anyhow::bail!(
+            "Enable Screen Recording for {host} in System Settings → Privacy & Security, reopen {host} and run `capy setup` again."
+        );
+    }
+    ensure_initialized(paths)?;
+    cmd_start(
+        paths,
+        Some(&paths.config_file),
+        Some(&paths.data_dir),
+        false,
+        false,
+    )?;
+    Ok(())
+}
+
 pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
     let title = if preview {
         PRIVACY_TITLE
@@ -305,61 +496,340 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
         println!("\n  Preview only. Run capy setup in Terminal to continue.");
         return Ok(());
     }
-    if active_daemon_pid(&paths.pid_file).is_none() {
-        println!(
-            "  Screen Recording and Accessibility permissions are both required for local capture."
-        );
-        if cfg.capture_mode == CaptureMode::Lite {
-            println!("  Lite captures only visible TextEdit text without saving screenshots.");
-        } else {
-            println!("  Windows without a verified capture area are skipped.");
-        }
-        let answer = prompt_line("  Start local capture? [y/N] ")?.unwrap_or_default();
-        if !matches!(answer.to_lowercase().as_str(), "y" | "yes") {
-            println!("  Cancelled. No settings changed.");
-            return Ok(());
-        }
-        let permissions = MacOSCaptureProvider::check_permissions_static()?;
-        let has_screen =
-            permissions.screen_capture || MacOSCaptureProvider::request_screen_permission();
-        let has_ax =
-            permissions.accessibility || MacOSCaptureProvider::request_accessibility_permission();
-        if !has_screen || !has_ax {
-            let missing = match (has_screen, has_ax) {
-                (false, false) => "Screen Recording and Accessibility",
-                (false, true) => "Screen Recording",
-                (true, false) => "Accessibility",
-                (true, true) => unreachable!(),
-            };
-            anyhow::bail!(
-                "Enable {missing} in System Settings → Privacy & Security, reopen Terminal and run capy setup again."
+    let daemon_running = active_daemon_pid(&paths.pid_file).is_some();
+    let daemon_missing_perms = daemon_running
+        && read_daemon_permissions(&paths.data_dir, &paths.pid_file)
+            .is_some_and(|p| !p.all_granted());
+    if !daemon_running || daemon_missing_perms {
+        let native_app = has_native_daemon_app();
+        if !daemon_running {
+            println!(
+                "  Screen Recording and Accessibility permissions are both required for local capture."
             );
+            if native_app {
+                println!(
+                    "  Permissions will be requested for Capy (your terminal will not need to restart)."
+                );
+            } else {
+                let host = host_terminal_label();
+                println!(
+                    "  Capy.app was not found; macOS will attribute permissions to {host}."
+                );
+            }
+            if cfg.capture_mode == CaptureMode::Lite {
+                println!("  Lite captures only visible TextEdit text without saving screenshots.");
+            } else {
+                println!("  Windows without a verified capture area are skipped.");
+            }
+            let answer = prompt_line("  Start local capture? [y/N] ")?.unwrap_or_default();
+            if !matches!(answer.to_lowercase().as_str(), "y" | "yes") {
+                println!("  Cancelled. No settings changed.");
+                return Ok(());
+            }
         }
-        ensure_initialized(paths)?;
-        cmd_start(
-            paths,
-            Some(&paths.config_file),
-            Some(&paths.data_dir),
-            false,
-            false,
-        )?;
+        if native_app {
+            setup_native_app_permissions(paths)?;
+        } else {
+            setup_terminal_fallback_permissions(paths)?;
+        }
     }
     // Pin the exact paths this user reviewed, even when a GUI client has a different environment.
+    let setup_started_at = Local::now().timestamp();
     let config = std::path::absolute(&paths.config_file)?;
     let data = std::path::absolute(&paths.data_dir)?;
-    cmd_mcp_access(paths, Some(&config), Some(&data))?;
-    let reader = CapyDb::open_read_only(&paths.db_file)
-        .context("Cannot read saved sessions. Check capy status")?;
-    let sample = reader.search_sessions("", None, None, 1, 1)?;
-    if sample.is_empty() {
-        println!("\n  Local search is ready. No sessions saved yet.");
-    } else {
-        println!("\n  Local search verified against saved history.");
+    let access_result = pick_and_apply_mcp_access(paths, Some(&config), Some(&data), true)?;
+
+    let was_in_menu = MenuSession::active();
+    let ui = Theme::detect();
+    let target_clients = resolve_setup_clients(&access_result);
+    let mut final_lines = Vec::new();
+    ui.watch_page("Set up  /  Verification", |_width| {
+        let snapshot = collect_setup_readiness(paths, &target_clients, setup_started_at);
+        let (lines, hint) = render_setup_readiness(&ui, &snapshot);
+        final_lines = lines.clone();
+        (lines, hint)
+    })?;
+    if !was_in_menu {
+        ui.print_header("Capy Setup", "Verification summary");
+        for line in &final_lines {
+            println!("{line}");
+        }
+        println!();
+        println!("  capy status                   Check permissions, capture and client status.");
+        println!("  capy privacy                  Review settings or pause agent access.");
     }
-    println!("  Once a session is saved, try searching for text you saw on screen:");
-    println!("  capy search \"project name\"    Replace the example with your project name.");
-    println!("  capy privacy                  Review settings or pause agent access.");
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct SetupReadiness {
+    permissions: PermissionStatus,
+    daemon_running: bool,
+    session_count: i64,
+    configured_clients: Vec<(String, String)>,
+    connected_client: Option<String>,
+    verified_client: Option<(String, String)>,
+}
+
+fn resolve_setup_clients(result: &AccessSelectionResult) -> Vec<(String, String)> {
+    if !result.configured.is_empty() {
+        return result
+            .configured
+            .iter()
+            .map(|c| (c.id.clone(), c.agent_name.clone()))
+            .collect();
+    }
+    dirs::home_dir()
+        .map(|home| {
+            discover_mcp_clients(&home)
+                .into_iter()
+                .filter(|c| c.mcp_enabled)
+                .map(|c| (c.id, c.agent_name))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_setup_readiness(
+    paths: &CapyPaths,
+    configured_clients: &[(String, String)],
+    setup_started_at: i64,
+) -> SetupReadiness {
+    let permissions = read_daemon_permissions(&paths.data_dir, &paths.pid_file)
+        .or_else(|| MacOSCaptureProvider::check_permissions_static().ok())
+        .unwrap_or(PermissionStatus {
+            screen_capture: false,
+            accessibility: false,
+        });
+    let daemon_running = active_daemon_pid(&paths.pid_file).is_some();
+    let session_count = CapyDb::open_preview(&paths.db_file)
+        .ok()
+        .and_then(|db| {
+            let today = local_midnight(Local::now().date_naive()).ok()?;
+            db.get_stats(today, &paths.chunks_dir)
+                .ok()
+                .map(|s| s.total_sessions)
+        })
+        .unwrap_or(0);
+    let verification = load_mcp_verification(&paths.db_file);
+
+    let verified_client = verification
+        .verified_since(setup_started_at)
+        .map(|(client, tool, _)| (client.to_string(), tool.to_string()))
+        .or_else(|| {
+            configured_clients.iter().find_map(|(id, name)| {
+                let act = verification.match_client(id, name)?;
+                act.last_tool_call_at.map(|_| {
+                    (
+                        act.client_name.clone(),
+                        act.last_tool.clone().unwrap_or_else(|| "query".into()),
+                    )
+                })
+            })
+        });
+
+    let connected_client = verification
+        .connected_since(setup_started_at)
+        .map(|(client, _)| client.to_string())
+        .or_else(|| {
+            configured_clients.iter().find_map(|(id, name)| {
+                let act = verification.match_client(id, name)?;
+                act.initialized_at.map(|_| act.client_name.clone())
+            })
+        });
+
+    SetupReadiness {
+        permissions,
+        daemon_running,
+        session_count,
+        configured_clients: configured_clients.to_vec(),
+        connected_client,
+        verified_client,
+    }
+}
+
+fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, String) {
+    let mut lines = Vec::new();
+    let fully_verified = state.permissions.all_granted()
+        && state.daemon_running
+        && state.session_count > 0
+        && state.verified_client.is_some();
+
+    if fully_verified {
+        lines.push(format!(
+            "  {} {}",
+            ui.green_bold("✓"),
+            ui.green_bold("Setup complete — Capy is recording and connected.")
+        ));
+    } else if !state.configured_clients.is_empty() && state.verified_client.is_none() {
+        lines.push(format!(
+            "  {} {}",
+            ui.amber("◷"),
+            ui.bold("Almost done — complete 1 test query to verify connection")
+        ));
+    } else if state.permissions.all_granted() && state.daemon_running {
+        lines.push(format!(
+            "  {} {}",
+            ui.green_bold("✓"),
+            ui.bold("Local capture is running")
+        ));
+    } else {
+        lines.push(format!(
+            "  {} {}",
+            ui.amber("!"),
+            ui.bold("Setup needs attention")
+        ));
+    }
+    lines.push(String::new());
+
+    // 1. Permissions
+    let perm_row = if state.permissions.all_granted() {
+        format!(
+            "  {} {:<16} {}",
+            ui.green("✓"),
+            ui.bold("Permissions"),
+            "Screen Recording & Accessibility ready"
+        )
+    } else {
+        let missing = match (
+            state.permissions.screen_capture,
+            state.permissions.accessibility,
+        ) {
+            (false, false) => "Screen Recording & Accessibility missing",
+            (false, true) => "Screen Recording missing",
+            (true, false) => "Accessibility missing",
+            (true, true) => unreachable!(),
+        };
+        format!(
+            "  {} {:<16} {}",
+            ui.red("✗"),
+            ui.bold("Permissions"),
+            ui.amber(missing)
+        )
+    };
+    lines.push(perm_row);
+
+    // 2. Local capture
+    let capture_row = if state.daemon_running && state.session_count > 0 {
+        format!(
+            "  {} {:<16} Running · {} {} saved",
+            ui.green("✓"),
+            ui.bold("Local capture"),
+            state.session_count,
+            if state.session_count == 1 {
+                "session"
+            } else {
+                "sessions"
+            }
+        )
+    } else if state.daemon_running {
+        format!(
+            "  {} {:<16} {}",
+            ui.amber("◷"),
+            ui.bold("Local capture"),
+            "Running · waiting for first window switch"
+        )
+    } else {
+        format!(
+            "  {} {:<16} {}",
+            ui.red("✗"),
+            ui.bold("Local capture"),
+            ui.amber("Not running (run `capy start`)")
+        )
+    };
+    lines.push(capture_row);
+
+    // 3. Client config
+    let config_row = if !state.configured_clients.is_empty() {
+        let names: Vec<&str> = state
+            .configured_clients
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        format!(
+            "  {} {:<16} Written for {}",
+            ui.green("✓"),
+            ui.bold("Client config"),
+            names.join(", ")
+        )
+    } else {
+        format!(
+            "  {} {:<16} {}",
+            ui.dim("○"),
+            ui.bold("Client config"),
+            ui.dim("None selected (add anytime in Agent access)")
+        )
+    };
+    lines.push(config_row);
+
+    // 4. Client query verification
+    let verify_row = if let Some((client, tool)) = &state.verified_client {
+        format!(
+            "  {} {:<16} Verified · {} called {}",
+            ui.green("✓"),
+            ui.bold("Client query"),
+            client,
+            tool
+        )
+    } else if let Some(client) = &state.connected_client {
+        format!(
+            "  {} {:<16} Connected ({}) · waiting for first query",
+            ui.amber("◷"),
+            ui.bold("Client query"),
+            client
+        )
+    } else if !state.configured_clients.is_empty() {
+        format!(
+            "  {} {:<16} {}",
+            ui.amber("◷"),
+            ui.bold("Client query"),
+            ui.amber("Not verified yet (restart client and run 1 query)")
+        )
+    } else {
+        format!(
+            "  {} {:<16} {}",
+            ui.dim("○"),
+            ui.bold("Client query"),
+            ui.dim("Skipped (no client selected)")
+        )
+    };
+    lines.push(verify_row);
+
+    lines.push(String::new());
+    if fully_verified {
+        lines.push(format!(
+            "  {}",
+            ui.dim("You can add more clients anytime in Agent access, or check `capy status`.")
+        ));
+    } else if !state.configured_clients.is_empty() && state.verified_client.is_none() {
+        let step = if state.configured_clients.len() == 1 {
+            let (id, name) = &state.configured_clients[0];
+            client_next_step(id, name)
+        } else {
+            let (_, first) = &state.configured_clients[0];
+            format!(
+                "Restart one updated client (e.g. {first}), open a new chat, and ask: \"What was I just working on?\""
+            )
+        };
+        lines.push(format!("  {} {}", ui.accent_bold("Next step:"), step));
+        lines.push(format!(
+            "  {}",
+            ui.dim("This screen updates automatically once Capy receives the first query.")
+        ));
+    } else if state.configured_clients.is_empty() {
+        lines.push(format!(
+            "  {} {}",
+            ui.accent_bold("Next step:"),
+            "Open Agent access anytime to connect an AI client, or run `capy agents --snippet`."
+        ));
+    }
+
+    let hint = if !state.configured_clients.is_empty() && state.verified_client.is_none() {
+        "Listening for first query…   Enter / Esc  Finish later".to_string()
+    } else {
+        "Enter / Esc  Done".to_string()
+    };
+    (lines, hint)
 }
 
 fn show_capture_status(report: &mut Report, running: bool) {
@@ -466,5 +936,41 @@ mod tests {
         assert_eq!(keys(false, true), b"RI");
         assert_eq!(keys(true, false), b"AI");
         assert_eq!(keys(true, true), b"AI");
+    }
+
+    #[test]
+    fn setup_readiness_distinguishes_unverified_from_verified() {
+        let ui = Theme::plain();
+        let pending = SetupReadiness {
+            permissions: PermissionStatus {
+                screen_capture: true,
+                accessibility: true,
+            },
+            daemon_running: true,
+            session_count: 0,
+            configured_clients: vec![("codex".into(), "Codex".into())],
+            connected_client: None,
+            verified_client: None,
+        };
+        let (lines, hint) = render_setup_readiness(&ui, &pending);
+        let text = lines.join("\n");
+        assert!(text.contains("Almost done"));
+        assert!(text.contains("waiting for first window switch"));
+        assert!(text.contains("Not verified yet"));
+        assert!(text.contains("Restart Codex"));
+        assert!(hint.contains("Listening for first query"));
+
+        let verified = SetupReadiness {
+            session_count: 3,
+            connected_client: Some("codex".into()),
+            verified_client: Some(("codex".into(), "get_timeline_overview".into())),
+            ..pending
+        };
+        let (lines, hint) = render_setup_readiness(&ui, &verified);
+        let text = lines.join("\n");
+        assert!(text.contains("Setup complete"));
+        assert!(text.contains("3 sessions saved"));
+        assert!(text.contains("Verified · codex called get_timeline_overview"));
+        assert_eq!(hint, "Enter / Esc  Done");
     }
 }

@@ -67,19 +67,39 @@ fn resolve_sibling_binary() -> Option<PathBuf> {
     let cur = std::env::current_exe().ok()?;
     let dir = cur.parent()?;
     let name = cur.file_name()?.to_string_lossy();
-    let sibling_name = if name == "capy" {
-        "capyd"
-    } else if name == "capyd" {
-        "capy"
-    } else {
-        return None;
-    };
-    let candidate = dir.join(sibling_name);
-    if candidate.exists() {
-        Some(candidate)
-    } else {
-        None
+    if name == "capy" {
+        if let Ok(app) = crate::macos_apps::locate_daemon_app() {
+            let bundled = app.join("Contents/MacOS/capyd");
+            if bundled.exists() {
+                return Some(bundled);
+            }
+        }
+        let candidate = dir.join("capyd");
+        return candidate.exists().then_some(candidate);
     }
+    if name == "capyd" {
+        if dir.file_name().and_then(|s| s.to_str()) == Some("MacOS") {
+            if let Some(bundle_parent) = dir
+                .parent()
+                .and_then(|p| p.parent())
+                .and_then(|p| p.parent())
+            {
+                let sibling = bundle_parent.join("capy");
+                if sibling.exists() {
+                    return Some(sibling);
+                }
+                if let Some(prefix) = bundle_parent.parent() {
+                    let brew_bin = prefix.join("bin/capy");
+                    if brew_bin.exists() {
+                        return Some(brew_bin);
+                    }
+                }
+            }
+        }
+        let candidate = dir.join("capy");
+        return candidate.exists().then_some(candidate);
+    }
+    None
 }
 
 fn validate_key_hex(key_hex: &str) -> Result<String> {

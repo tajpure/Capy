@@ -12,7 +12,7 @@
     <string>com.capy.daemon</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/opt/homebrew/bin/capyd</string>
+        <string>/opt/homebrew/opt/capy/libexec/Capy.app/Contents/MacOS/capyd</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

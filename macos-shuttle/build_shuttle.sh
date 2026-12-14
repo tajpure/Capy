@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="${CAPY_SHUTTLE_OUT:-$ROOT_DIR/target/release/CapyShuttle.app}"
-MENU_DIR="$(dirname "$APP_DIR")/CapydMenu.app"
+OUT_DIR="$(dirname "$APP_DIR")"
+MENU_DIR="$OUT_DIR/CapydMenu.app"
+DAEMON_APP_DIR="$OUT_DIR/Capy.app"
 
 VERSION="$(awk -F '"' '/^version = "/ { print $2; exit }' "$ROOT_DIR/Cargo.toml")"
 if [ -z "$VERSION" ]; then
@@ -91,6 +93,8 @@ finish_bundle() {
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Capy reads the active browser tab URL and private-window status to filter private pages and organize local context.</string>
 </dict>
 </plist>
 EOF
@@ -118,6 +122,14 @@ swiftc -O -whole-module-optimization -swift-version 5 -parse-as-library -target 
   "$ROOT_DIR/macos-capyd/CapydMenu.swift" \
   -o "$MENU_DIR/Contents/MacOS/CapydMenu"
 finish_bundle "$MENU_DIR" CapydMenu "Capy" com.capy.daemon.menu
+
+if [ -x "$OUT_DIR/capyd" ]; then
+  rm -rf "$DAEMON_APP_DIR"
+  mkdir -p "$DAEMON_APP_DIR/Contents/"{MacOS,Resources}
+  cp "$OUT_DIR/capyd" "$DAEMON_APP_DIR/Contents/MacOS/capyd"
+  chmod 755 "$DAEMON_APP_DIR/Contents/MacOS/capyd"
+  finish_bundle "$DAEMON_APP_DIR" capyd "Capy" com.capy.daemon
+fi
 
 if [ "${1:-}" = "--menu-only" ]; then exit 0; fi
 

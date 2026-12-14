@@ -2,7 +2,7 @@
 
 This document details Capy’s local encryption, privacy boundaries, AI authorization controls, and measured CPU, memory, latency, and storage overhead.
 
-[简体中文](./security-and-performance.zh-CN.md) · [Back to README](../README.md) · [Product guide](./product-guide.md)
+[简体中文](./security-and-performance.zh-CN.md) · [Back to README](../README.md)
 
 ---
 

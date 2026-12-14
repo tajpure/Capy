@@ -9,11 +9,11 @@ use crate::db::CapyDb;
 use crate::pipeline::estimate_tokens;
 use anyhow::Result;
 use chrono::{Local, TimeZone};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-#[cfg(test)]
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,6 +53,227 @@ pub fn access_paused(db_path: &Path) -> bool {
         Ok(_) => true,
         Err(err) => err.kind() != io::ErrorKind::NotFound,
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct McpClientActivity {
+    pub client_name: String,
+    pub initialized_at: Option<i64>,
+    pub last_tool_call_at: Option<i64>,
+    pub last_tool: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct McpVerificationState {
+    pub clients: Vec<McpClientActivity>,
+    pub last_connected_at: Option<i64>,
+    pub last_verified_at: Option<i64>,
+    pub last_verified_client: Option<String>,
+    pub last_verified_tool: Option<String>,
+}
+
+fn normalize_client_match_key(raw: &str) -> String {
+    raw.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn sanitize_label(raw: &str, max_chars: usize) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+impl McpVerificationState {
+    pub fn match_client(&self, client_id: &str, agent_name: &str) -> Option<&McpClientActivity> {
+        let id_key = normalize_client_match_key(client_id);
+        let name_key = normalize_client_match_key(agent_name);
+        let matches = |entry: &McpClientActivity| {
+            let entry_key = normalize_client_match_key(&entry.client_name);
+            if entry_key.is_empty() {
+                return false;
+            }
+            for target in [&id_key, &name_key] {
+                if target.is_empty() {
+                    continue;
+                }
+                if entry_key == *target {
+                    return true;
+                }
+                if entry_key.len() >= 3
+                    && target.len() >= 3
+                    && (entry_key.contains(target.as_str()) || target.contains(entry_key.as_str()))
+                {
+                    return true;
+                }
+            }
+            false
+        };
+        self.clients
+            .iter()
+            .filter(|c| matches(c))
+            .max_by_key(|c| (c.last_tool_call_at.unwrap_or(0), c.initialized_at.unwrap_or(0)))
+    }
+
+    pub fn verified_since(&self, since_ts: i64) -> Option<(&str, &str, i64)> {
+        let ts = self.last_verified_at?;
+        if ts < since_ts {
+            return None;
+        }
+        let client = self.last_verified_client.as_deref().unwrap_or("MCP client");
+        let tool = self.last_verified_tool.as_deref().unwrap_or("query");
+        Some((client, tool, ts))
+    }
+
+    pub fn connected_since(&self, since_ts: i64) -> Option<(&str, i64)> {
+        let ts = self.last_connected_at?;
+        if ts < since_ts {
+            return None;
+        }
+        let client = self
+            .clients
+            .iter()
+            .max_by_key(|c| c.initialized_at.unwrap_or(0))
+            .map(|c| c.client_name.as_str())
+            .unwrap_or("MCP client");
+        Some((client, ts))
+    }
+}
+
+/// Lightweight local-only verification receipt for MCP handshakes and tool calls.
+/// Stores only client names, tool names, and timestamps — never query text or screen content.
+pub fn verification_status_path(db_path: &Path) -> PathBuf {
+    db_path.with_extension("mcp-status.json")
+}
+
+pub fn load_mcp_verification(db_path: &Path) -> McpVerificationState {
+    let path = verification_status_path(db_path);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return McpVerificationState::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_mcp_verification(db_path: &Path, state: &McpVerificationState) {
+    let path = verification_status_path(db_path);
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if !parent.is_dir() {
+        return;
+    }
+    if matches!(fs::symlink_metadata(&path), Ok(m) if m.file_type().is_symlink()) {
+        return;
+    }
+    let Ok(json) = serde_json::to_string_pretty(state) else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".mcp-status.{}.{}.tmp", std::process::id(), nanos));
+    #[cfg(unix)]
+    let file_res = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)
+    };
+    #[cfg(not(unix))]
+    let file_res = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp);
+    let Ok(mut file) = file_res else {
+        return;
+    };
+    if file.write_all(json.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
+    drop(file);
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+fn update_mcp_verification(
+    db_path: &Path,
+    client_name: &str,
+    tool_name: Option<&str>,
+    now_ts: i64,
+) {
+    let clean_client = {
+        let s = sanitize_label(client_name, 64);
+        if s.is_empty() {
+            "MCP client".to_string()
+        } else {
+            s
+        }
+    };
+    let mut state = load_mcp_verification(db_path);
+    let key = normalize_client_match_key(&clean_client);
+    let entry = if let Some(existing) = state.clients.iter_mut().find(|c| {
+        if key.is_empty() {
+            c.client_name.eq_ignore_ascii_case(&clean_client)
+        } else {
+            normalize_client_match_key(&c.client_name) == key
+        }
+    }) {
+        existing.client_name = clean_client.clone();
+        existing
+    } else {
+        if state.clients.len() >= 64 {
+            state.clients.remove(0);
+        }
+        state.clients.push(McpClientActivity {
+            client_name: clean_client.clone(),
+            initialized_at: None,
+            last_tool_call_at: None,
+            last_tool: None,
+        });
+        state.clients.last_mut().unwrap()
+    };
+
+    if let Some(tool) = tool_name {
+        let clean_tool = sanitize_label(tool, 64);
+        entry.last_tool_call_at = Some(now_ts);
+        if !clean_tool.is_empty() {
+            entry.last_tool = Some(clean_tool.clone());
+            state.last_verified_tool = Some(clean_tool);
+        }
+        if entry.initialized_at.is_none() {
+            entry.initialized_at = Some(now_ts);
+        }
+        state.last_connected_at = Some(state.last_connected_at.unwrap_or(0).max(now_ts));
+        state.last_verified_at = Some(now_ts);
+        state.last_verified_client = Some(clean_client);
+    } else {
+        entry.initialized_at = Some(now_ts);
+        state.last_connected_at = Some(now_ts);
+    }
+    save_mcp_verification(db_path, &state);
+}
+
+pub fn record_mcp_handshake(db_path: &Path, client_name: &str) {
+    update_mcp_verification(db_path, client_name, None, Local::now().timestamp());
+}
+
+pub fn record_mcp_tool_call(db_path: &Path, client_name: &str, tool_name: &str) {
+    update_mcp_verification(
+        db_path,
+        client_name,
+        Some(tool_name),
+        Local::now().timestamp(),
+    );
 }
 
 // Even a silent Keychain or filesystem lookup can stall.
@@ -98,6 +319,7 @@ pub fn run_mcp_stdio_with_config(db_path: &Path, config_path: Option<&Path>) -> 
     // or prevent this client from retrying after the user authorizes Keychain.
     let mut database = None;
     let mut pending = PendingOpen::default();
+    let mut client_name = String::from("MCP client");
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut reader = stdin.lock();
@@ -112,6 +334,19 @@ pub fn run_mcp_stdio_with_config(db_path: &Path, config_path: Option<&Path>) -> 
                 write_message(&mut writer, &err_resp, framing)?;
             }
             ReadFrameOutcome::Message(msg, framing) => {
+                if msg.get("method").and_then(Value::as_str) == Some("initialize") {
+                    if let Some(name) = msg
+                        .pointer("/params/clientInfo/name")
+                        .and_then(Value::as_str)
+                    {
+                        let clean = sanitize_label(name, 64);
+                        if !clean.is_empty() {
+                            client_name = clean;
+                        }
+                    }
+                    record_mcp_handshake(db_path, &client_name);
+                }
+                let active_client = client_name.clone();
                 let response = handle_rpc(&msg, |name, args| {
                     if access_paused(db_path) {
                         database = None;
@@ -141,7 +376,11 @@ pub fn run_mcp_stdio_with_config(db_path: &Path, config_path: Option<&Path>) -> 
                     db.set_synonym_groups(cfg.search.synonym_groups);
                     // Read committed history only. Forcing a flush would split the
                     // active recording and persist a session as a side effect.
-                    dispatch_tool_call(db, name, args, &cfg.mcp)
+                    let outcome = dispatch_tool_call(db, name, args, &cfg.mcp);
+                    if outcome.is_ok() {
+                        record_mcp_tool_call(db_path, &active_client, name);
+                    }
+                    outcome
                 });
                 if let Some(resp) = response {
                     write_message(&mut writer, &resp, framing)?;
@@ -1109,5 +1348,43 @@ mod tests {
         ];
         let bytes = crate::bridge::frame_jpeg(TINY_PNG, 1280, 75).expect("transcode PNG");
         assert!(bytes.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn mcp_verification_tracks_handshake_and_tool_calls() {
+        let dir = std::env::temp_dir().join(format!(
+            "capy-mcp-verify-{}-{}",
+            std::process::id(),
+            TEMP_IMAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("capy.db");
+
+        assert!(load_mcp_verification(&db_path).last_verified_at.is_none());
+
+        update_mcp_verification(&db_path, "codex-mcp-client", None, 1000);
+        let after_init = load_mcp_verification(&db_path);
+        assert_eq!(after_init.connected_since(900), Some(("codex-mcp-client", 1000)));
+        assert!(after_init.verified_since(900).is_none());
+        let matched = after_init.match_client("codex", "Codex").unwrap();
+        assert_eq!(matched.initialized_at, Some(1000));
+        assert!(matched.last_tool_call_at.is_none());
+
+        update_mcp_verification(
+            &db_path,
+            "codex-mcp-client",
+            Some("get_timeline_overview"),
+            1010,
+        );
+        let after_call = load_mcp_verification(&db_path);
+        assert_eq!(
+            after_call.verified_since(900),
+            Some(("codex-mcp-client", "get_timeline_overview", 1010))
+        );
+        let matched = after_call.match_client("codex", "Codex").unwrap();
+        assert_eq!(matched.last_tool_call_at, Some(1010));
+        assert_eq!(matched.last_tool.as_deref(), Some("get_timeline_overview"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

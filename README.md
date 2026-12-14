@@ -9,14 +9,21 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-Capy connects the chats, web pages, terminal output and other app content you’ve seen across your Mac, syncing your real working context to any AI agent on demand.
+Capy connects the chats, web pages, terminal output and other apps you’ve seen across your Mac, syncing your human-perspective working context to any AI agent on demand:
+
+- Finish a requirement discussion in chat, switch to Claude Code and pick it up without copy-pasting
+- Check an error in the browser and a test run in Terminal, then let Codex pull both clues on its own
+- Forget where you saw a config value days ago—search and scrub straight to the frame in Shuttle
+
+![Capy Shuttle timeline playback and OCR inspector](./assets/shuttle-preview.png)
 
 ## Features
 
-- **Recall human-perspective context.** Gives AI agents fast, on-demand search over your human-perspective working context.
-- **Check the source.** Search original text by time, app or keyword, and replay saved snapshots in Shuttle.
-- **Native and lightweight.** Built with Rust and Apple Vision OCR with a small native footprint and no cloud backend. Change detection, working hours, Full / Balanced / Lite modes and configurable storage caps keep background and disk overhead low.
-- **Encrypted and under your control.** The history database uses SQLCipher with keys stored in macOS Keychain, and saved screenshots are encrypted locally. New installs use Full mode with 7-day screenshot retention, and MCP image sharing is off by default. Limit capture to selected apps or pause agent access at any time.
+- **Recall human-perspective context.** One-step MCP setup for 30+ clients (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Copilot, OpenCode, Hermes Agent, OpenClaw and more—see full list below; run `capy agents --snippet` for others), giving any agent fast cross-window context lookup.
+- **Verify sources and replay.** Inspect original text by time, app or keyword, and scrub through saved snapshots on a timeline in the native Shuttle viewer.
+- **Native and lightweight.** Built with Rust and Apple Vision OCR (~**4.3 MB** release archive, zero cloud backend or telemetry); ~**9 MiB** idle RSS and **0.6–3.2 ms** P50 search across 50k encrypted records, with change detection, working hours, Full / Balanced / Lite modes and storage caps ([benchmarks](./docs/security-and-performance.md)).
+- **Local encrypted storage.** History stays on your Mac, encrypted with SQLCipher (AES-256) using keys in macOS Keychain, with local screenshots encrypted as well.
+- **Privacy filtering and access control.** Filters out password managers, sensitive window titles and URLs by default, with customizable allowlist and denylist rules; MCP image sharing is off by default, and agent access can be paused at any time.
 
 ## Get started
 
@@ -36,7 +43,19 @@ brew install tajpure/tap/capy
 curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh | sh
 ```
 
-Offline setup bundles and building from source are also available in [Install and upgrade](./docs/product-guide.md#install-and-upgrade).
+<details>
+<summary>Offline setup bundle and building from source</summary>
+
+- **Offline setup bundle:** Unzip the bundle and open `Capy/Install.command` (installs to `~/.local/bin` by default).
+- **Build from source** (requires stable Rust, Xcode Command Line Tools and macOS 14+ SDK):
+
+```sh
+cargo build --release --locked --bins
+export PATH="$PWD/target/release:$PATH"
+bash macos-shuttle/build_shuttle.sh
+```
+
+</details>
 
 ### 2. First-time setup
 
@@ -55,7 +74,9 @@ The wizard walks through three steps:
 
 In any authorized client (such as Claude Code, Codex or Cursor), ask it to pull recent context from chats, web pages or terminal output through Capy instead of copying and pasting:
 
-![Calling Capy MCP from an AI assistant](./assets/demo-ai-assistant.png)
+![Codex showing the Capy MCP configuration and a prompt to find the Shuttle guide in Chrome](./assets/demo-ai-assistant.png)
+
+> **Optional Agent Skill:** Add [skills/capy/SKILL.md](./skills/capy/SKILL.md) to your client’s skills folder (or paste its rules into `CLAUDE.md` / `AGENTS.md`) so your agent proactively recalls cross-window context, uses two-stage lookup, and verifies OCR evidence against local files.
 
 #### Interactive Home (`capy`)
 
@@ -72,30 +93,28 @@ capy
 Gather the latest matching session by app name or topic along with related cross-window records, then inspect the full text with `capy read <id>`:
 
 ```sh
-capy resume Claude
+capy resume --from "Google Chrome" Shuttle
 ```
 
-![capy resume demo](./assets/demo-resume.png)
+![Capy resuming the Shuttle guide in Chrome with a related terminal command](./assets/demo-resume.png)
 
 #### Search across apps (`capy search`)
 
 Search saved local history by keyword, app or time range with highlighted snippets, window titles and URLs:
 
 ```sh
-capy search "shipping"
+capy search "Shuttle"
 ```
 
-![capy search demo](./assets/demo-search.png)
+![Capy search results for Shuttle in Chrome and Alacritty](./assets/demo-search.png)
 
 #### Replay and inspect in Shuttle (`capy shuttle`)
 
-Run `capy shuttle` to scrub saved snapshots across apps by date, color-coded app ribbon or keyword, and copy reflowed OCR text from the inspector panel:
+Run `capy shuttle` to scrub saved snapshots across apps by date, color-coded app ribbon or keyword, and copy reflowed OCR text from the inspector panel (shown at the top):
 
 ```sh
 capy shuttle
 ```
-
-![Capy Shuttle timeline playback and OCR inspector](./assets/shuttle-preview.png)
 
 #### Privacy and access control (`capy privacy`)
 
@@ -109,4 +128,20 @@ capy privacy pause
 
 ---
 
-[Product guide](./docs/product-guide.md) · [Security and performance](./docs/security-and-performance.md) · [Privacy and access](./docs/product-guide.md#privacy-and-access) · [MCP reference](./docs/product-guide.md#mcp-reference) · [GPL-3.0-only](./LICENSE)
+<details>
+<summary>Supported MCP clients (30+) and MCP tools</summary>
+
+**Built-in one-step setup** (open **Agent access** in `capy`; for other local stdio clients run `capy agents --snippet`):
+- **Editors & extensions:** Cursor, Windsurf, Antigravity, VS Code, VS Code Insiders, Cline / Roo Code, Continue IDE, Zed, JetBrains AI, JetBrains Junie, Amazon Q, Augment Code, Kiro IDE & CLI, Kilo Code
+- **CLI & desktop assistants:** Claude Code, Claude Desktop, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Factory Droid, Cline CLI, Mistral Vibe, Warp, LM Studio, OpenClaw, Hermes Agent, Goose
+- **Additional tools:** Qwen Code, Kimi Code CLI, Qoder, CodeBuddy IDE, iFlow CLI, TRAE / TRAE CN / TRAE SOLO / TRAE SOLO CN
+
+**Read-only MCP tools:**
+- `resume_context`: Continue a task by source app or topic with related cross-window clues
+- `search_memory`: Search saved OCR text by keyword, app and time range
+- `get_timeline_overview`: Browse chronological activity for a date
+- `read_session_detail`: Read full text for one `session_id` (paginated; screenshot sharing off by default)
+
+</details>
+
+[Security and performance](./docs/security-and-performance.md) · [Agent Skill](./skills/capy/SKILL.md) · [GPL-3.0-only](./LICENSE)

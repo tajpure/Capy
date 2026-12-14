@@ -115,3 +115,24 @@ pub fn normalize_client_id(raw: &str) -> Option<&'static str> {
         .find(|c| key(c.id) == id || key(c.name) == id)
         .map(|c| c.id)
 }
+
+/// Tailored single next step after writing MCP configuration for a client.
+pub fn client_next_step(id: &str, agent_name: &str) -> String {
+    match id {
+        "codex" => "Restart Codex, open a new chat, and ask: \"What was I just working on?\" (or call get_timeline_overview).".into(),
+        "claude-code" => "Start a new Claude Code session (`claude`), then ask: \"What was I just working on?\"".into(),
+        "claude-desktop" => "Quit and reopen Claude Desktop (⌘Q), then ask: \"What was I just working on?\"".into(),
+        "cursor" => "Restart or reload Cursor, open Agent chat, and ask: \"What was I just working on?\"".into(),
+        "vscode" | "vscode-insiders" => format!(
+            "Reload {agent_name} (⌘⇧P → Reload Window), open Chat, and ask: \"What was I just working on?\""
+        ),
+        "antigravity" => "Restart Antigravity, open a new conversation, and ask: \"What was I just working on?\"".into(),
+        "gemini-cli" | "opencode" | "goose" | "hermes" | "cline-cli" | "copilot-cli"
+        | "kimi-cli" | "qwen-code" | "iflow" | "droid" | "vibe" => format!(
+            "Start a new {agent_name} session, then ask: \"What was I just working on?\""
+        ),
+        _ => format!(
+            "Restart {agent_name}, open a new chat, and ask: \"What was I just working on?\""
+        ),
+    }
+}

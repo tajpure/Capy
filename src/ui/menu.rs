@@ -16,6 +16,36 @@ fn toggle_detected(items: &mut [MultiSelectItem]) {
     }
 }
 
+fn client_picker_visible(items: &[ClientPickerItem], detected_only: bool) -> Vec<usize> {
+    if !detected_only {
+        return (0..items.len()).collect();
+    }
+    let filtered: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.detected || i.selected || i.initially_selected)
+        .map(|(idx, _)| idx)
+        .collect();
+    if filtered.is_empty() {
+        (0..items.len()).collect()
+    } else {
+        filtered
+    }
+}
+
+fn client_picker_status_label(item: &ClientPickerItem) -> (&str, bool, bool) {
+    // Returns (text, is_positive_green, is_warning_amber)
+    if item.selected && !item.initially_selected {
+        ("will add", true, false)
+    } else if !item.selected && item.initially_selected {
+        ("will remove", false, true)
+    } else if item.status.starts_with("verified") || item.status == "configured" {
+        (item.status.as_str(), true, false)
+    } else {
+        (item.status.as_str(), false, false)
+    }
+}
+
 impl Theme {
     /// Interactive terminal multi-select picker supporting:
     /// - `↑`/`↓` (or `k`/`j`) to move cursor
@@ -168,6 +198,233 @@ impl Theme {
         #[cfg(not(unix))]
         {
             let _ = items;
+            Ok(None)
+        }
+    }
+
+    /// Detected-first AI client picker with a dedicated config-path footer and
+    /// dynamic status feedback ("will add" / "will remove").
+    /// - `↑`/`↓` (or `k`/`j`) to move cursor
+    /// - `Space` to toggle selection
+    /// - `f` / `Tab` to toggle between detected clients and all clients
+    /// - `Enter` to save
+    /// - `Esc` / `q` / `Ctrl-C` to cancel
+    pub fn prompt_client_picker(
+        &self,
+        items: &mut [ClientPickerItem],
+        default_detected_only: bool,
+    ) -> Result<Option<Vec<bool>>> {
+        if items.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+
+            let stdin = io::stdin();
+            let fd = stdin.as_raw_fd();
+            let _guard = RawTerminalGuard::enter(fd)?;
+            let mut stdout = io::stdout();
+
+            let detected_count = items
+                .iter()
+                .filter(|i| i.detected || i.selected || i.initially_selected)
+                .count();
+            let has_hidden_clients = detected_count > 0 && detected_count < items.len();
+            let mut detected_only = default_detected_only && has_hidden_clients;
+            let mut visible = client_picker_visible(items, detected_only);
+            let mut cursor: usize = 0;
+
+            // Keep viewport height constant across filter toggles so redraws align cleanly.
+            let capacity = items.len().min(terminal_rows().saturating_sub(13).max(1));
+            // capacity rows + blank + focused config path + status/count + key hints
+            let total_lines = capacity + 4;
+
+            let render = |out: &mut io::Stdout,
+                          items: &[ClientPickerItem],
+                          visible: &[usize],
+                          cursor: usize,
+                          detected_only: bool,
+                          redraw: bool|
+             -> Result<()> {
+                let cols = terminal_columns();
+                let mut buf = String::new();
+                if redraw {
+                    buf.push_str(&format!("\x1b[{}A\r", total_lines));
+                }
+                let range = navigation::viewport(cursor, visible.len(), capacity);
+                let shown = range.len();
+                for vis_idx in range {
+                    let item = &items[visible[vis_idx]];
+                    buf.push_str("\x1b[2K");
+                    let is_cur = vis_idx == cursor;
+                    let pointer = if is_cur {
+                        self.accent_bold("❯")
+                    } else {
+                        " ".to_string()
+                    };
+                    let checkbox = if item.selected {
+                        self.green_bold("[✓]")
+                    } else if is_cur {
+                        self.accent("[ ]")
+                    } else {
+                        self.dim("[ ]")
+                    };
+                    let label_w = 20usize.min(cols.saturating_sub(18).max(10));
+                    let text = clip(&item.label, label_w);
+                    let padded = format!("{}{}", text, " ".repeat(label_w.saturating_sub(text.width())));
+                    let label = if is_cur {
+                        self.bold(&padded)
+                    } else if item.detected || item.selected {
+                        padded
+                    } else {
+                        self.dim(&padded)
+                    };
+                    let (status_text, is_green, is_amber) = client_picker_status_label(item);
+                    let max_status = cols.saturating_sub(12 + label_w);
+                    let clipped_status = clip(status_text, max_status);
+                    let status_styled = if is_green {
+                        self.green(&clipped_status)
+                    } else if is_amber {
+                        self.amber(&clipped_status)
+                    } else {
+                        self.dim(&clipped_status)
+                    };
+                    buf.push_str(&format!(
+                        "  {} {} {}  {}\r\n",
+                        pointer, checkbox, label, status_styled
+                    ));
+                }
+                for _ in shown..capacity {
+                    buf.push_str("\x1b[2K\r\n");
+                }
+
+                buf.push_str("\x1b[2K\r\n");
+                let focused_path = visible
+                    .get(cursor)
+                    .map(|&idx| format!("  Config: {}", items[idx].config_path))
+                    .unwrap_or_default();
+                buf.push_str(&format!(
+                    "\x1b[2K{}\r\n",
+                    self.dim(&clip(&focused_path, cols.saturating_sub(1)))
+                ));
+
+                let selected_count = items.iter().filter(|i| i.selected).count();
+                let view_note = if has_hidden_clients {
+                    if detected_only {
+                        format!(
+                            "  {}/{} detected  ·  {} selected  ·  f Show all ({})",
+                            cursor + 1,
+                            visible.len(),
+                            selected_count,
+                            items.len()
+                        )
+                    } else {
+                        format!(
+                            "  {}/{} all  ·  {} selected  ·  f Detected only ({})",
+                            cursor + 1,
+                            visible.len(),
+                            selected_count,
+                            detected_count
+                        )
+                    }
+                } else {
+                    format!(
+                        "  {}/{}  ·  {} selected",
+                        cursor + 1,
+                        visible.len(),
+                        selected_count
+                    )
+                };
+                buf.push_str(&format!(
+                    "\x1b[2K{}\r\n",
+                    self.dim(&clip(&view_note, cols.saturating_sub(1)))
+                ));
+
+                let hint = if has_hidden_clients {
+                    if cols >= 70 {
+                        "↑↓ Move · Space Toggle · f All/Detected · Enter Save · Esc Back"
+                    } else {
+                        "Space Toggle · f All · Enter Save · Esc Back"
+                    }
+                } else if cols >= 64 {
+                    "↑↓ Move · Space Toggle · Enter Save · Esc Back"
+                } else {
+                    "Space Toggle · Enter Save · Esc Back"
+                };
+                buf.push_str(&format!(
+                    "\x1b[2K  {}\r\n",
+                    self.dim(&clip(hint, cols.saturating_sub(3)))
+                ));
+                out.write_all(buf.as_bytes())?;
+                out.flush()?;
+                Ok(())
+            };
+
+            render(&mut stdout, items, &visible, cursor, detected_only, false)?;
+
+            loop {
+                let Some(b) = read_menu_byte(fd)? else {
+                    return Ok(None);
+                };
+                match b {
+                    b'\r' | b'\n' => {
+                        return Ok(Some(items.iter().map(|i| i.selected).collect()));
+                    }
+                    0x03 | b'q' | b'Q' | 0x1b => {
+                        return Ok(None);
+                    }
+                    b' ' => {
+                        if let Some(&idx) = visible.get(cursor) {
+                            items[idx].selected = !items[idx].selected;
+                            render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                        }
+                    }
+                    b'f' | b'F' | b'\t' if has_hidden_clients => {
+                        let current_item = visible.get(cursor).copied();
+                        detected_only = !detected_only;
+                        visible = client_picker_visible(items, detected_only);
+                        cursor = current_item
+                            .and_then(|idx| visible.iter().position(|&v| v == idx))
+                            .unwrap_or(0);
+                        render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                    }
+                    b'a' | b'A' => {
+                        let select = items.iter().any(|i| i.detected && !i.selected);
+                        for item in items.iter_mut().filter(|i| i.detected) {
+                            item.selected = select;
+                        }
+                        render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                    }
+                    0x02 | 0x06 => {
+                        cursor = if b == 0x02 {
+                            cursor.saturating_sub(capacity)
+                        } else {
+                            (cursor + capacity).min(visible.len().saturating_sub(1))
+                        };
+                        render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                    }
+                    0x10 | b'k' | b'K' => {
+                        cursor = if cursor == 0 {
+                            visible.len().saturating_sub(1)
+                        } else {
+                            cursor - 1
+                        };
+                        render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                    }
+                    0x0e | b'j' | b'J' => {
+                        cursor = (cursor + 1) % visible.len().max(1);
+                        render(&mut stdout, items, &visible, cursor, detected_only, true)?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        #[cfg(not(unix))]
+        {
+            let _ = (items, default_detected_only);
             Ok(None)
         }
     }
@@ -655,4 +912,49 @@ fn bulk_toggle_never_selects_undetected_clients() {
     assert!(items[0].selected && items[1].selected);
     toggle_detected(&mut items);
     assert!(!items[0].selected && items[1].selected);
+}
+
+#[test]
+fn client_picker_defaults_to_detected_and_tracks_pending_changes() {
+    let items = vec![
+        ClientPickerItem {
+            label: "Codex".into(),
+            status: "detected".into(),
+            config_path: "~/.codex/config.toml".into(),
+            detected: true,
+            initially_selected: false,
+            selected: true,
+        },
+        ClientPickerItem {
+            label: "Cursor".into(),
+            status: "configured (unverified)".into(),
+            config_path: "~/.cursor/mcp.json".into(),
+            detected: true,
+            initially_selected: true,
+            selected: false,
+        },
+        ClientPickerItem {
+            label: "Zed".into(),
+            status: "not detected".into(),
+            config_path: "~/.config/zed/settings.json".into(),
+            detected: false,
+            initially_selected: false,
+            selected: false,
+        },
+    ];
+    assert_eq!(client_picker_visible(&items, true), vec![0, 1]);
+    assert_eq!(client_picker_visible(&items, false), vec![0, 1, 2]);
+    assert_eq!(client_picker_status_label(&items[0]), ("will add", true, false));
+    assert_eq!(
+        client_picker_status_label(&items[1]),
+        ("will remove", false, true)
+    );
+    assert_eq!(
+        client_picker_status_label(&items[2]),
+        ("not detected", false, false)
+    );
+
+    // When nothing is detected, detected-only falls back to showing all clients.
+    let none_detected = vec![items[2].clone()];
+    assert_eq!(client_picker_visible(&none_detected, true), vec![0]);
 }

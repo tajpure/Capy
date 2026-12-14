@@ -17,4 +17,4 @@ Review retention, decide whether to start capture and choose which assistants ca
 
 New installations use Full mode and retain local screenshots for 7 days. MCP image sharing is off by default. The history database is encrypted locally. Connected clients may forward retrieved content to their model providers.
 
-[Product guide](https://github.com/tajpure/Capy/blob/main/docs/product-guide.md) · [中文说明](https://github.com/tajpure/Capy/blob/main/docs/product-guide.zh-CN.md) · [GPL-3.0-only](https://github.com/tajpure/Capy/blob/main/LICENSE)
+[README](https://github.com/tajpure/Capy/blob/main/README.md) · [简体中文](https://github.com/tajpure/Capy/blob/main/README.zh-CN.md) · [Security & performance](https://github.com/tajpure/Capy/blob/main/docs/security-and-performance.md) · [GPL-3.0-only](https://github.com/tajpure/Capy/blob/main/LICENSE)

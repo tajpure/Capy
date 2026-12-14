@@ -120,6 +120,9 @@ impl Wakeup {
                     b'F' => FLUSH_REQUESTED.store(true, Ordering::SeqCst),
                     b'R' => RELOAD_REQUESTED.store(true, Ordering::SeqCst),
                     b'S' => SHOULD_TERMINATE.store(true, Ordering::SeqCst),
+                    b'A' => REQUEST_AX_PERMISSION.store(true, Ordering::SeqCst),
+                    b'P' => REQUEST_SCREEN_PERMISSION.store(true, Ordering::SeqCst),
+                    b'C' => CHECK_PERMISSIONS.store(true, Ordering::SeqCst),
                     _ => {} // wake only (maintenance or external signal)
                 }
             }

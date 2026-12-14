@@ -7,6 +7,57 @@ pub fn locate_shuttle_app() -> Result<PathBuf> {
     locate_app("CapyShuttle.app")
 }
 
+pub fn locate_daemon_app() -> Result<PathBuf> {
+    locate_app("Capy.app")
+}
+
+/// Launch `Capy.app` (`capyd`) via LaunchServices so macOS TCC attributes Screen Recording,
+/// Accessibility, and Automation permissions to Capy rather than the caller's terminal.
+#[cfg(target_os = "macos")]
+pub fn launch_daemon_app(
+    app: &std::path::Path,
+    paths: &CapyPaths,
+    custom_cfg: Option<&std::path::Path>,
+    custom_data: Option<&std::path::Path>,
+    permission_mode: crate::daemon::StartupPermissionMode,
+) -> Result<()> {
+    use std::process::Command;
+    let mut open = Command::new("/usr/bin/open");
+    open.args(["-n", "-g", "-j"]);
+    for key in [
+        "CAPY_DB_KEY",
+        "CAPY_NO_MENU_BAR",
+        "CAPY_BACKUP_PASSWORD",
+        "CAPY_CONFIG_PATH",
+        "CAPY_DATA_DIR",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            open.arg("--env").arg(format!("{key}={val}"));
+        }
+    }
+    open.arg("-a").arg(app).arg("--args");
+    if let Some(c) = custom_cfg {
+        open.arg("--config").arg(std::path::absolute(c)?);
+    }
+    if let Some(d) = custom_data {
+        open.arg("--data-dir").arg(std::path::absolute(d)?);
+    }
+    open.arg("--log-file")
+        .arg(std::path::absolute(&paths.log_file)?);
+    match permission_mode {
+        crate::daemon::StartupPermissionMode::PromptAll => {
+            open.arg("--request-permissions");
+        }
+        crate::daemon::StartupPermissionMode::CheckOnly => {
+            open.arg("--check-permissions");
+        }
+        crate::daemon::StartupPermissionMode::None => {}
+    }
+    let status = open.status().context("Failed to run /usr/bin/open")?;
+    anyhow::ensure!(status.success(), "open exited with {status}");
+    Ok(())
+}
+
 fn locate_app(name: &str) -> Result<PathBuf> {
     let current_exe = std::env::current_exe().context("Failed to locate current `capy` binary")?;
     let resolved_exe = fs::canonicalize(&current_exe).unwrap_or_else(|_| current_exe.clone());
@@ -18,6 +69,16 @@ fn locate_app(name: &str) -> Result<PathBuf> {
             // Homebrew Cellar layout: <prefix>/bin/capy -> <prefix>/libexec/<app>
             if let Some(prefix) = exe_dir.parent() {
                 candidates.push(prefix.join("libexec").join(name));
+            }
+            // When called from inside Capy.app/Contents/MacOS/capyd, check sibling bundles next to Capy.app.
+            if exe_dir.file_name().and_then(|s| s.to_str()) == Some("MacOS") {
+                if let Some(bundle_parent) = exe_dir
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .and_then(|p| p.parent())
+                {
+                    candidates.push(bundle_parent.join(name));
+                }
             }
         }
     }
@@ -67,7 +128,36 @@ pub fn ensure_menu_bar(_paths: &CapyPaths) {
 #[cfg(target_os = "macos")]
 fn launch_menu(app: PathBuf, paths: &CapyPaths) -> Result<()> {
     use std::process::Command;
-    let cli = std::env::current_exe()?.with_file_name("capy");
+    let current_exe = std::env::current_exe()?;
+    let cli = if current_exe.file_name().and_then(|s| s.to_str()) == Some("capyd")
+        && current_exe
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            == Some("MacOS")
+    {
+        // Capy.app/Contents/MacOS/capyd -> look for sibling `capy` next to Capy.app or in ../bin/capy
+        let bundle_dir = current_exe
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let sibling = bundle_dir.join("capy");
+        if sibling.exists() {
+            sibling
+        } else if let Some(prefix) = bundle_dir.parent() {
+            let brew_bin = prefix.join("bin").join("capy");
+            if brew_bin.exists() {
+                brew_bin
+            } else {
+                current_exe.with_file_name("capy")
+            }
+        } else {
+            current_exe.with_file_name("capy")
+        }
+    } else {
+        current_exe.with_file_name("capy")
+    };
     let mut open = Command::new("/usr/bin/open");
     open.args(["-g", "-j"]);
     for (name, path) in [

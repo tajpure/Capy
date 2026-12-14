@@ -17,7 +17,7 @@ use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
-pub const SLOGAN: &str = "Your memory. Any AI.";
+pub const SLOGAN: &str = "Sync the context you see to your AI.";
 
 /// Terminal styling with automatic TTY / `NO_COLOR` / `CLICOLOR_FORCE` detection.
 #[derive(Debug, Clone, Copy)]
@@ -484,6 +484,16 @@ pub struct MultiSelectItem {
     pub label: String,
     pub detail: String,
     pub detected: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientPickerItem {
+    pub label: String,
+    pub status: String,
+    pub config_path: String,
+    pub detected: bool,
+    pub initially_selected: bool,
     pub selected: bool,
 }
 
