@@ -682,7 +682,11 @@ impl CapyConfig {
     }
 
     fn new_install() -> Self {
-        Self::default()
+        Self {
+            event_capture: true,
+            checkpoint_secs: 2,
+            ..Self::default()
+        }
     }
 
     pub fn set_retention_days(&mut self, days: u32) -> Result<()> {

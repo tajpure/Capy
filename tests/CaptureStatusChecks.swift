@@ -47,12 +47,23 @@ struct CaptureStatusChecks {
         let items = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }
         let settings = menu.items[1]
         precondition(settings.isHidden && settings.action != nil && settings.target === controller)
-        precondition(menu.items.map(\.isSeparatorItem) == [false, false, true, false, false, true, false])
-        precondition(items.count == 4 && items[0].submenu?.items.count == 2)
-        precondition(items[2].title == label("Restart Capture", "重启采集"))
-        precondition(items[3].title == label("Quit", "退出"))
-        precondition(items[3].keyEquivalent == "q" && items.allSatisfy { $0.keyEquivalent != "," })
-        precondition(items.allSatisfy { !$0.title.contains("Shuttle") })
+        precondition(menu.items.map(\.isSeparatorItem) == [
+            false, false, true,
+            false, false, true,
+            false, false, true,
+            false, false, true,
+            false, false
+        ])
+        precondition(items.count == 9 && items[0].submenu?.items.count == 3)
+        precondition(items[1].title == label("Open Shuttle", "打开 Shuttle"))
+        precondition(items[1].keyEquivalent == "s" && items[1].keyEquivalentModifierMask == [.command, .option])
+        precondition(items[2].title == label("Recent AI Activity", "最近 AI 读取"))
+        precondition(items[4].title == label("Clean Recent History", "清理最近记录"))
+        precondition(items[4].submenu?.items.count == 2)
+        precondition(items[6].title == label("Restart Capture", "重启采集"))
+        precondition(items[7].title == label("About Capy", "关于 Capy") && items[7].isEnabled)
+        precondition(items[8].title == label("Quit", "退出"))
+        precondition(items[8].keyEquivalent == "q" && items.allSatisfy { $0.keyEquivalent != "," })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -71,13 +82,14 @@ struct CaptureStatusChecks {
             try data.write(to: file, options: .atomic)
         }
         precondition(read().kind == .stopped && read().title == CaptureStatus.label("Stopped", "已停止"))
-        controller.display(read())
+        controller.display(read(), now: now)
         precondition(items[0].title == label("Stopped", "已停止"))
-        precondition(items[1].title == label("Start Capture", "开始采集") && !items[2].isEnabled)
+        precondition(items[3].title == label("Pause AI Queries", "暂停 AI 查询"))
+        precondition(items[5].title == label("Start Capture", "开始采集") && !items[6].isEnabled)
         try write("starting")
-        controller.display(read())
+        controller.display(read(), now: now)
         precondition(items[0].title == label("Starting…", "启动中…"))
-        precondition(!items[1].isEnabled && !items[2].isEnabled)
+        precondition(!items[5].isEnabled && !items[6].isEnabled)
         precondition(read().kind == .starting)
         try write("startup_failed")
         precondition(read().kind == .problem)
@@ -87,22 +99,44 @@ struct CaptureStatusChecks {
         defer { close(fd) }
         try write("recording")
         precondition(read().kind == .running && read().hasOwner && read().savedAt != nil)
-        controller.display(read())
+        controller.display(read(), now: now)
         precondition(items[0].title == label("Running", "运行中"))
-        precondition(items[1].title == label("Stop Capture", "停止采集") && items[2].isEnabled)
+        precondition(items[5].title == label("Stop Capture", "停止采集") && items[6].isEnabled)
         precondition(items[0].submenu?.items[0].title == label("Recording", "正在采集"))
         let sleepPrefix = CaptureStatus.label("Sleeping · ", "休眠中 · ")
         var sleepTitles = Set<String>()
         for state in ["idle", "locked", "outside_schedule", "privacy", "video", "waiting_for_window", "waiting_for_text", "no_text"] {
             try write(state)
             let status = read()
-            controller.display(status)
+            controller.display(status, now: now)
             precondition(items[0].title == label("Running", "运行中"))
-            precondition(items[0].submenu?.items.map(\.title) == [status.title, status.savedTitle])
-            precondition(items[1].isEnabled && items[2].isEnabled && items[3].isEnabled)
+            precondition(items[0].submenu?.items.map(\.title) == [status.title, status.savedTitle, status.aiAccessTitle])
+            precondition(items[5].isEnabled && items[6].isEnabled && items[7].isEnabled && items[8].isEnabled)
             precondition(status.kind == .sleeping && status.title.hasPrefix(sleepPrefix))
             precondition(sleepTitles.insert(status.title).inserted, "Each sleep reason should be distinct")
         }
+        // Check AI pause marker and recent MCP audit receipts (no DB or Keychain touched).
+        let pauseFile = root.appendingPathComponent("capy.mcp-paused")
+        let auditFile = root.appendingPathComponent("capy.mcp-audit.jsonl")
+        try Data().write(to: pauseFile)
+        let auditLine = """
+        {"ts":\(Int(now.timeIntervalSince1970) - 12),"client":"Codex","tool":"resume_context","ok":true,"returned":[{"session_id":42,"app":"Google Chrome","kind":"primary"}]}
+        {"ts":\(Int(now.timeIntervalSince1970) - 4),"client":"Cursor","tool":"query_sessions","ok":false,"returned":[]}
+        """
+        try auditLine.write(to: auditFile, atomically: true, encoding: .utf8)
+        let pausedStatus = read()
+        precondition(pausedStatus.aiAccessPaused)
+        precondition(pausedStatus.recentActivity.count == 2)
+        precondition(pausedStatus.recentActivity[0].client == "Cursor" && !pausedStatus.recentActivity[0].ok)
+        precondition(pausedStatus.recentActivity[1].client == "Codex" && pausedStatus.recentActivity[1].sessionId == 42)
+        controller.display(pausedStatus, now: now)
+        precondition(items[3].title == label("Resume AI Queries", "恢复 AI 查询"))
+        precondition(items[0].submenu?.items[2].title == label("AI Queries: Paused", "AI 查询：已暂停"))
+        let recentItems = items[2].submenu?.items ?? []
+        precondition(recentItems.count == 2 && !recentItems[0].isEnabled && recentItems[1].isEnabled)
+        precondition(recentItems[1].title.contains("Codex") && recentItems[1].title.contains("#42"))
+        try FileManager.default.removeItem(at: pauseFile)
+        try FileManager.default.removeItem(at: auditFile)
         for state in ["save_failed", "capture_failed"] {
             try write(state)
             controller.display(read())

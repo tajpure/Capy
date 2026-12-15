@@ -302,6 +302,9 @@ fn new_installation_policy_and_external_rules() {
     assert_eq!(initial["save_images"], true);
     assert_eq!(initial["image_days"], 7);
     assert_eq!(initial["mcp_images_on_request"], false);
+    let initial_cfg = serde_json::from_str::<Value>(&s.run(&["config", "show", "--json"])).unwrap();
+    assert_eq!(initial_cfg["event_capture"], true);
+    assert_eq!(initial_cfg["checkpoint_secs"], 2);
     let file = s.0.join("locales/test.toml");
     fs::create_dir(file.parent().unwrap()).unwrap();
     fs::write(&file, "deny_apps=['overlay-only-app']").unwrap();

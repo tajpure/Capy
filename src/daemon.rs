@@ -906,7 +906,12 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             let change = wakeup.wait(duration, self.config.event_capture && !self.last_tick_idle);
             self.metrics.wakeups += 1;
             if change > 0 {
-                let delay = if change == 2 { 400 } else { 700 };
+                if change == 2 && self.pipeline.dirty_since().is_some() {
+                    if let Err(err) = self.checkpoint() {
+                        eprintln!("[capyd] switch checkpoint failed: {err}");
+                    }
+                }
+                let delay = if change == 2 { 200 } else { 700 };
                 let mut due = Instant::now() + Duration::from_millis(delay);
                 if change == 1 {
                     if let Some(t) = self.last_capture {

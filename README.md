@@ -15,13 +15,13 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-**Switch windows and pick up where you left off.** Capy saves visible work on your Mac so connected AI assistants can find relevant context on demand.
+**Hand off what you just saw straight to your coding agent.** Capy saves **visible** foreground work locally on your Mac so connected assistants like Codex, Claude Code, and Cursor can pull recent cross-window context on demand—without copy-pasting or re-explaining.
 
-- Discuss a design in ChatGPT, then ask Codex to implement the permissions plan you just agreed on.
-- Confirm a requirement in Slack or Linear and let Claude Code continue from there.
-- Ask your assistant to compare a browser error with the test output you just saw in Terminal.
+- Agree on a design in ChatGPT, then switch to Codex and say “implement the permissions plan we just settled on.”
+- Confirm a requirement in Slack or Linear and let Claude Code continue in the repo.
+- Compare a fresh browser 413 error against the failing test output you just saw in Terminal.
 
-Capy can only retrieve content it captured and saved. When several tasks could match, the assistant can ask you to choose. For ChatGPT in a browser, Capy needs a recognizable page URL.
+Capy only reads visible foreground text it captured and saved—it does not scrape off-screen scrollback or unopened attachments. When several tasks could match, the assistant asks you to choose. For ChatGPT in a browser, Capy needs a recognizable page URL.
 
 ![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
 
@@ -48,7 +48,7 @@ Select the date in Shuttle and search for `timeout`. Scrub back from `local.toml
 - **Chats may be recorded.** Capy captures eligible foreground windows. Limit capture to selected work apps during setup or with `capy config allow`. Allowing a browser can include personal tabs. Filters affect new captures only.
 - **History is encrypted locally.** Capy sends no telemetry. Full keeps screenshots for seven days by default. Balanced saves no new screenshots and still needs Screen Recording. Text has no automatic expiry by default. Older long records may be shortened.
 - **Connected assistants can query history.** Results may include full session text. Clients may forward results to model providers. MCP screenshot sharing is off by default. Automatic recall attempts to filter unrelated chats. Authorized clients can still search or read specific saved sessions.
-- **Stay in control.** Run `capy privacy pause` to block AI queries, `capy stop` to stop new capture, or `capy audit --details` to review returned records. Preview deletion of the latest 15 minutes with `capy clean --last 15m --dry-run` and review the scope before removing history.
+- **Stay in control.** From the menu bar you can **pause/resume AI queries**, inspect **Recent AI Activity**, **clean the last 5 or 15 minutes**, or press `⌥⌘S` anytime to open Shuttle. CLI equivalents remain available: `capy privacy pause`, `capy stop`, `capy audit --details`, and `capy clean --last 15m --dry-run`.
 
 ## Quick start
 

@@ -1,15 +1,51 @@
 import Foundation
 import Darwin
 
-/// Reads only the daemon lock and aggregate heartbeat. Opening the menu must
-/// never flush a session, start capture or ask Keychain for the database key.
+/// Reads only the daemon lock, aggregate heartbeat, pause marker and local
+/// MCP audit receipts. Opening the menu must never flush a session, start
+/// capture or ask Keychain for the database key.
 struct CaptureStatus: Equatable {
     enum Kind { case running, sleeping, stopped, problem, starting }
+    struct AuditSummary: Equatable {
+        let client: String
+        let tool: String
+        let ok: Bool
+        let timestamp: Date
+        let sessionId: Int64?
+        let sourceApp: String?
+        let returnedCount: Int
+
+        func title(now: Date = Date()) -> String {
+            let age = max(0, Int(now.timeIntervalSince(timestamp)))
+            let when: String
+            if age < 60 {
+                when = CaptureStatus.label("\(age)s ago", "\(age) 秒前")
+            } else if age < 3600 {
+                when = CaptureStatus.label("\(age / 60)m ago", "\(age / 60) 分钟前")
+            } else if age < 86400 {
+                when = CaptureStatus.label("\(age / 3600)h ago", "\(age / 3600) 小时前")
+            } else {
+                when = timestamp.formatted(date: .abbreviated, time: .shortened)
+            }
+            if !ok {
+                return "\(client) · \(CaptureStatus.label("blocked", "已拦截")) · \(when)"
+            }
+            if let sid = sessionId {
+                let source = sourceApp.map { "\($0) #\(sid)" } ?? "#\(sid)"
+                let extra = returnedCount > 1 ? " (+\(returnedCount - 1))" : ""
+                return "\(client) · \(source)\(extra) · \(when)"
+            }
+            return "\(client) · \(tool) · \(when)"
+        }
+    }
+
     let kind: Kind
     let title: String
     let savedAt: Date?
     let hasOwner: Bool
     let missingPermission: MissingPermission?
+    let aiAccessPaused: Bool
+    let recentActivity: [AuditSummary]
 
     enum MissingPermission {
         case screen, accessibility, both, unknown
@@ -62,6 +98,59 @@ struct CaptureStatus: Equatable {
         return Self.label("Last saved ", "最近保存 ") + savedAt.formatted(date: date, time: .standard)
     }
 
+    var aiAccessTitle: String {
+        aiAccessPaused
+            ? Self.label("AI Queries: Paused", "AI 查询：已暂停")
+            : Self.label("AI Queries: Allowed", "AI 查询：允许")
+    }
+
+    private struct AuditLine: Decodable {
+        struct Returned: Decodable {
+            let session_id: Int64
+            let app: String
+        }
+        let ts: TimeInterval
+        let client: String
+        let tool: String
+        let ok: Bool
+        let returned: [Returned]?
+    }
+
+    private static func isAiAccessPaused(_ directory: URL) -> Bool {
+        let path = directory.appendingPathComponent("capy.mcp-paused").path
+        var info = stat()
+        return lstat(path, &info) == 0
+    }
+
+    private static func readRecentAudit(_ directory: URL, limit: Int = 5) -> [AuditSummary] {
+        let url = directory.appendingPathComponent("capy.mcp-audit.jsonl")
+        guard let data = try? Data(contentsOf: url),
+              let raw = String(data: data, encoding: .utf8) else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        var summaries: [AuditSummary] = []
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
+            guard let bytes = line.data(using: .utf8),
+                  let entry = try? decoder.decode(AuditLine.self, from: bytes) else {
+                continue
+            }
+            let first = entry.returned?.first
+            let appName = first?.app.trimmingCharacters(in: .whitespacesAndNewlines)
+            summaries.append(AuditSummary(
+                client: entry.client,
+                tool: entry.tool,
+                ok: entry.ok,
+                timestamp: Date(timeIntervalSince1970: entry.ts),
+                sessionId: first?.session_id,
+                sourceApp: (appName?.isEmpty == false) ? appName : nil,
+                returnedCount: entry.returned?.count ?? 0
+            ))
+            if summaries.count >= limit { break }
+        }
+        return summaries
+    }
+
     private struct Snapshot: Decodable {
         let pid: Int32
         let state: String
@@ -100,12 +189,15 @@ struct CaptureStatus: Equatable {
 
     static func read(directory: URL, now: Date = Date()) -> CaptureStatus {
         let pid = owner(directory)
+        let aiPaused = isAiAccessPaused(directory)
+        let recent = readRecentAudit(directory)
         let url = directory.appendingPathComponent("capyd-status.json")
         let snapshot = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         func status(_ kind: Kind, _ title: String, missingPermission: MissingPermission? = nil) -> CaptureStatus {
             let saved = snapshot?.last_saved_at.map { Date(timeIntervalSince1970: $0) }
             return CaptureStatus(kind: kind, title: title, savedAt: saved, hasOwner: pid != nil,
-                                 missingPermission: missingPermission)
+                                 missingPermission: missingPermission,
+                                 aiAccessPaused: aiPaused, recentActivity: recent)
         }
         guard let s = snapshot, pid == nil || pid == s.pid else {
             // Older capyd releases hold the same PID lock but have no heartbeat.
