@@ -15,70 +15,55 @@
   <a href="./README.md">English</a>
 </p>
 
-**切到 AI 助手，直接问「刚才那篇文章讲了什么？」** Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许采集的内容。接入的 Codex、Claude Code、Cursor 等助手可以按需查询，你不用再复制粘贴或重述背景。
-
-![Codex 通过 Capy 找回浏览器里读过的示例文章，对比三组幼苗的生长数据，发现每天光照 9 小时的一组长得最快，一周长高 5 厘米。](./assets/demo-article.gif)
-
-Capy 只向助手提供**已保存的记录**，不会实时共享屏幕，也无法补全未采集的段落或未打开的附件。识别网页版 ChatGPT 对话需要可辨认的页面网址。若有多个可能的任务，助手会先请你确认。
+Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许采集的内容。接入的 Codex、Claude Code、Cursor 等助手可以按需查询，你不用再复制粘贴或重述背景。
 
 ## 使用场景
 
-| 你看过的内容 | 切到助手后可以这样问 |
-| --- | --- |
-| 浏览器里的一篇研究报道 | 刚才那篇文章里，每天光照几小时，植物长得最快？ |
-| 飞书群里的月报通知 | 昨天飞书里说月报最晚什么时候交？帮我写一句话提醒大家。 |
-| ChatGPT 里敲定的权限方案 | 按刚才在 ChatGPT 里敲定的权限隔离方案改代码。 |
-| Claude Code 中断前的排查记录 | 接着 Claude Code 刚才的工作做，先核对当前代码和测试结果。 |
-| 浏览器报错和终端测试输出 | 对照刚才终端里的测试结果，看看为什么上传刚好 5 MB 的图片会报 413。 |
-| 微信和飞书里确认的运费规则 | 按刚才群里定的规则改运费逻辑，测一下刚好达到包邮门槛的订单。 |
+展开场景，看看助手如何根据一句话找回上下文。动图使用示例数据。
 
-动图使用示例数据。展开下方场景，可以看到助手找回了哪些记录、如何使用这些信息。
+<details open>
+<summary><strong>浏览器里读到的光照实验</strong> · 「刚才那篇文章里，每天光照几小时最好？」</summary>
+
+![Codex 通过 Capy 找回浏览器里读过的示例文章，对比三组幼苗的生长数据，发现每天光照 9 小时的一组长得最快，一周长高 5 厘米。](./assets/demo-article.gif)
+
+</details>
 
 <details>
-<summary><strong>起草群提醒</strong> · 昨天飞书里说月报最晚什么时候交？</summary>
+<summary><strong>飞书群里的月报通知</strong> · 「查一下昨天定的月报截止时间，写句提醒。」</summary>
 
 ![Codex 通过 Capy 查到昨天飞书群里确认的截止时间是周四下午 4 点，并起草了一条月报提醒。](./assets/demo-report.gif)
 
 </details>
 
 <details>
-<summary><strong>从 ChatGPT 到 Codex</strong> · 授权一个客户端，其他客户端也能访问吗？</summary>
+<summary><strong>ChatGPT 里敲定的权限方案</strong> · 「按刚才在 ChatGPT 里定的权限方案改。」</summary>
 
 ![Codex 找回 ChatGPT 里最终敲定的独立授权方案，改为按客户端 ID 检查权限，验证授权 A 后 B 仍无权访问。](./assets/demo-permissions.gif)
 
 </details>
 
 <details>
-<summary><strong>接着 Claude Code 的工作做</strong> · 为什么第 2 页重复显示第 1 页的数据？</summary>
+<summary><strong>Claude Code 排查分页问题时中断</strong> · 「接着刚才 Claude Code 的工作做。」</summary>
 
 ![Codex 通过 Capy 找回 Claude Code 的排查记录和终端里的失败测试，核对代码后修复分页逻辑，验证前两页的偏移量分别为 0 和 10。](./assets/demo-handoff.gif)
 
 </details>
 
 <details>
-<summary><strong>Codex 排错演示</strong> · 为什么刚好 5 MB 的图片传不上去？</summary>
-
-在这个例子里，浏览器报了 413，终端测试预期返回 200。Codex 通过 Capy 找回这两条线索，发现代码把刚好 5 MB 的文件也拦住了。修复后再跑测试，5 MB 上传成功，6 MB 仍被拒绝。
+<summary><strong>浏览器上传报错和终端测试结果</strong> · 「刚才上传为什么失败了？帮我修一下。」</summary>
 
 ![Codex 对照浏览器报错和终端测试，将上传大小判断从小于改为小于等于，再测试 5 MB 和 6 MB 的文件](./assets/demo-debug-codex.gif)
 
 </details>
 
 <details>
-<summary><strong>Claude Code 改运费规则</strong> · 订单刚好 99 元，包邮吗？</summary>
+<summary><strong>微信和飞书里的运费规则</strong> · 「按刚才微信和飞书里的需求改一下。」</summary>
 
 ![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
 
 </details>
 
-<details>
-<summary><strong>Shuttle 回放演示</strong> · 两天前，预发布环境的超时时间设了多久？</summary>
-
-在 Shuttle 里选中两天前的日期，搜索 `timeout`。拖动时间线，从 `local.toml` 回到 `staging.toml`，对照原画面和右侧 OCR 文本，确认 `timeout_ms = 15000`，也就是 15 秒。
-
-![在 Shuttle 中按日期搜索 timeout，拖动时间线回看 staging.toml，核对预发布环境的 15 秒超时配置](./assets/demo-shuttle-search.gif)
-
-</details>
+Capy 只向助手提供**已保存的记录**，不会实时共享屏幕，也无法补全未采集的段落或未打开的附件。识别网页版 ChatGPT 对话需要可辨认的页面网址。若有多个可能的任务，助手会先请你确认。
 
 ## 安装前先了解记录范围
 
@@ -244,6 +229,15 @@ capy shuttle
 ```
 
 ![Capy Shuttle 时间线回放与 OCR 面板预览](./assets/shuttle-preview.png)
+
+<details>
+<summary><strong>Shuttle 回放演示</strong> · 两天前，预发布环境的超时时间设了多久？</summary>
+
+在 Shuttle 里选中两天前的日期，搜索 `timeout`。拖动时间线，从 `local.toml` 回到 `staging.toml`，对照原画面和右侧 OCR 文本，确认 `timeout_ms = 15000`，也就是 15 秒。
+
+![在 Shuttle 中按日期搜索 timeout，拖动时间线回看 staging.toml，核对预发布环境的 15 秒超时配置](./assets/demo-shuttle-search.gif)
+
+</details>
 
 ### 隐私与授权管理（`capy privacy`）
 

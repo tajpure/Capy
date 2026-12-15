@@ -15,70 +15,55 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-**Switch to your AI assistant and ask, “What was the main point of the article I just read?”** Capy saves **visible text** from allowed foreground windows locally on your Mac. Connected assistants like Codex, Claude Code, and Cursor can look it up on demand, so you can skip the copy-paste and the recap.
-
-![Codex uses Capy to retrieve a sample article and compare three groups of seedlings. Those given 9 hours of light per day grew the most, gaining 5 cm in one week.](./assets/demo-article-en.gif)
-
-Capy only shares **saved records** with assistants. It can’t stream your screen, fill in passages it never captured, or read unopened attachments. Capy needs a recognizable page URL to identify ChatGPT conversations in a browser. When several tasks could match, the assistant asks you to choose.
+Capy saves **visible text** from allowed foreground windows locally on your Mac. Connected assistants like Codex, Claude Code, and Cursor can look it up on demand, so you can skip the copy-paste and the recap.
 
 ## Use cases
 
-| What you saw | What to ask your assistant |
-| --- | --- |
-| A research article in your browser | In the article I just read, how many hours of light per day made the plants grow fastest? |
-| A team update in Slack | When is the monthly report due according to yesterday’s Slack thread? Draft a one-line reminder for the team. |
-| A permissions decision in ChatGPT | Implement the permissions plan we just agreed on in ChatGPT. |
-| An interrupted Claude Code session | Pick up where Claude Code left off. Check the current code and test results first to see what’s left. |
-| A browser error and a failing test in Terminal | Check the test output I just saw in Terminal. Why did the browser get a 413 for an upload of exactly 5 MB? |
-| Shipping rules confirmed in Slack and Linear | Apply the shipping rules we just agreed on. Test an order right at the free shipping threshold. |
+Expand a scenario to see what the assistant finds from a single prompt. The animations use sample data.
 
-The animations use sample data. Expand a scenario to see what the assistant retrieves and how it uses the result.
+<details open>
+<summary><strong>A browser article about plant growth</strong> · “How much daily light worked best?”</summary>
+
+![Codex uses Capy to retrieve a sample article and compare three groups of seedlings. Those given 9 hours of light per day grew the most, gaining 5 cm in one week.](./assets/demo-article-en.gif)
+
+</details>
 
 <details>
-<summary><strong>Draft a reminder</strong> · When is the monthly report due?</summary>
+<summary><strong>A monthly report deadline in Slack</strong> · “Draft a reminder for the report due date.”</summary>
 
 ![Codex looks up yesterday’s Slack thread with Capy, finds the Thursday 4 PM deadline and drafts a reminder for the team.](./assets/demo-report-en.gif)
 
 </details>
 
 <details>
-<summary><strong>From ChatGPT to Codex</strong> · Should approving one client give every client access?</summary>
+<summary><strong>A permissions decision in ChatGPT</strong> · “Implement the plan we picked in ChatGPT.”</summary>
 
 ![Codex retrieves the final ChatGPT decision, changes the permission check to use the client ID and verifies that approving A leaves B blocked.](./assets/demo-permissions-en.gif)
 
 </details>
 
 <details>
-<summary><strong>Resume an interrupted Claude Code session</strong> · Why does page 2 repeat page 1?</summary>
+<summary><strong>An interrupted Claude Code session</strong> · “Pick up where Claude Code left off.”</summary>
 
 ![Codex uses Capy to find Claude Code’s notes and a failing test in Terminal. It checks the code, fixes pagination and verifies offsets of 0 and 10.](./assets/demo-handoff-en.gif)
 
 </details>
 
 <details>
-<summary><strong>Debug with Codex</strong> · Why did a 5 MB upload fail?</summary>
-
-The browser returned 413, but the test in Terminal expected 200. Codex uses Capy to retrieve both clues and finds that the size check rejects files exactly at the limit. After the fix, a 5 MB upload succeeds and a 6 MB upload still fails.
+<summary><strong>An upload error and a failing test</strong> · “Why did that upload fail? Fix it.”</summary>
 
 ![Codex compares the browser error with the failed test, changes the upload limit check from less than to less than or equal to, and tests both file sizes](./assets/demo-debug-codex-en.gif)
 
 </details>
 
 <details>
-<summary><strong>Update shipping rules with Claude Code</strong> · Does an order of exactly $50 ship for free?</summary>
+<summary><strong>Shipping rules in Slack and Linear</strong> · “Apply the shipping rules from Slack and Linear.”</summary>
 
 ![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
 
 </details>
 
-<details>
-<summary><strong>Replay in Shuttle</strong> · What was the staging timeout two days ago?</summary>
-
-Select the date in Shuttle and search for `timeout`. Scrub back from `local.toml` to `staging.toml`. The saved screen and the OCR text both show `timeout_ms = 15000`, a 15-second timeout.
-
-![Shuttle filters the timeline by date and keyword, then shows the 15-second timeout in staging.toml alongside the extracted text](./assets/demo-shuttle-search-en.gif)
-
-</details>
+Capy only shares **saved records** with assistants. It can’t stream your screen, fill in passages it never captured, or read unopened attachments. Capy needs a recognizable page URL to identify ChatGPT conversations in a browser. When several tasks could match, the assistant asks you to choose.
 
 ## Before you install
 
@@ -244,6 +229,15 @@ capy shuttle
 ```
 
 ![Capy Shuttle timeline playback and OCR inspector](./assets/shuttle-preview.png)
+
+<details>
+<summary><strong>Replay in Shuttle</strong> · What was the staging timeout two days ago?</summary>
+
+Select the date in Shuttle and search for `timeout`. Scrub back from `local.toml` to `staging.toml`. The saved screen and the OCR text both show `timeout_ms = 15000`, a 15-second timeout.
+
+![Shuttle filters the timeline by date and keyword, then shows the 15-second timeout in staging.toml alongside the extracted text](./assets/demo-shuttle-search-en.gif)
+
+</details>
 
 ### Privacy and access control (`capy privacy`)
 
