@@ -1,4 +1,5 @@
-use crate::bridge::OcrBox;
+mod fusion;
+use crate::bridge::{OcrBox, VisibleText};
 use crate::db::{NewFrame, NewSession};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::collections::VecDeque;
@@ -287,6 +288,7 @@ fn canonical_fuzzy_chars(clean: &str) -> Vec<char> {
 
 pub struct FuzzyLineDeduplicator {
     exact_hashes: FxHashSet<u64>,
+    ax_lines: FxHashSet<u64>,
     verdicts: FxHashMap<u64, u64>,
     recent_signatures: VecDeque<NgramSignature>,
 }
@@ -295,6 +297,7 @@ impl FuzzyLineDeduplicator {
     pub fn new() -> Self {
         Self {
             exact_hashes: FxHashSet::default(),
+            ax_lines: FxHashSet::default(),
             verdicts: FxHashMap::default(),
             recent_signatures: VecDeque::with_capacity(L3_RECENT_WINDOW),
         }
@@ -302,8 +305,25 @@ impl FuzzyLineDeduplicator {
 
     pub fn clear(&mut self) {
         self.exact_hashes.clear();
+        self.ax_lines.clear();
         self.verdicts.clear();
         self.recent_signatures.clear();
+    }
+
+    // AX spelling is precise. Keep indentation and operator changes such as
+    // < to <=, but register the fuzzy signature to suppress OCR copies.
+    fn accept_ax_line(&mut self, raw: &str) -> Option<String> {
+        let line: String = raw
+            .trim_end()
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\t')
+            .collect();
+        if line.is_empty() {
+            return None;
+        }
+        let novel = self.ax_lines.insert(fx_hash(&line));
+        let accepted = self.accept_line(&line);
+        (novel || accepted.is_some()).then_some(line)
     }
 
     /// Returns `Some(clean_line)` if the line is novel, or `None` if dropped by L3 deduplication.
@@ -639,12 +659,14 @@ pub struct Observation<'a> {
     pub context_anchor: Option<&'a str>,
     pub raw_boxes: &'a [OcrBox],
     pub frame_record: Option<NewFrame>,
+    /// An app-specific pane replaces the full window, including any AX text.
     pub visible_text: Option<&'a str>,
 }
 
 pub struct CleaningPipeline {
     l2_filter: SpatialUiFilter,
     l3_dedup: FuzzyLineDeduplicator,
+    previous_layout: Vec<u64>,
     active: Option<ActiveBuffer>,
 }
 
@@ -653,12 +675,21 @@ impl CleaningPipeline {
         Self {
             l2_filter: SpatialUiFilter::new(),
             l3_dedup: FuzzyLineDeduplicator::new(),
+            previous_layout: Vec::new(),
             active: None,
         }
     }
 
     /// A single observation can finish both a prior session and a new, long one.
     pub fn ingest(&mut self, frame: Observation<'_>) -> Vec<FlushedSessionBatch> {
+        self.ingest_with_ax(frame, None)
+    }
+
+    pub(crate) fn ingest_with_ax(
+        &mut self,
+        frame: Observation<'_>,
+        ax: Option<&VisibleText>,
+    ) -> Vec<FlushedSessionBatch> {
         let Observation {
             now_ts,
             app_bundle_id,
@@ -699,31 +730,42 @@ impl CleaningPipeline {
             }
         }
 
-        // L2: Strip persistent spatial UI chrome and browser top bookmark/tab bars
-        let ordered_lines = if let Some(text) = visible_text {
-            text.lines().map(str::to_owned).collect()
+        // A selected pane always takes precedence over whole-window text.
+        let ax = ax.filter(|_| visible_text.is_none());
+        let novel_lines = if let Some(VisibleText::Layout(layout)) = ax {
+            let merged = fusion::merge(&layout.lines, raw_boxes);
+            self.layout_delta(merged)
         } else {
-            let denoised_raw = strip_browser_top_chrome(app_bundle_id, raw_boxes);
-            let boxes = self.l2_filter.filter_boxes(app_bundle_id, &denoised_raw);
-            // Spatial history spans visits. Identical text at the same
-            // coordinates may be a document reopened after a pause. Never
-            // let that heuristic erase the only evidence of a new visit.
-            if self.active.is_none() && boxes.is_empty() {
-                boxes_to_ordered_lines(&denoised_raw)
+            self.previous_layout.clear();
+            let ocr_lines = if let Some(text) = visible_text {
+                text.lines().map(str::to_owned).collect()
+            } else if raw_boxes.is_empty() {
+                Vec::new()
             } else {
-                boxes_to_ordered_lines(&boxes)
+                let denoised = strip_browser_top_chrome(app_bundle_id, raw_boxes);
+                let boxes = self.l2_filter.filter_boxes(app_bundle_id, &denoised);
+                // Do not erase the only evidence of a reopened document.
+                if self.active.is_none() && boxes.is_empty() {
+                    boxes_to_ordered_lines(&denoised)
+                } else {
+                    boxes_to_ordered_lines(&boxes)
+                }
+            };
+            let mut novel = Vec::new();
+            if let Some(VisibleText::Text(text)) = ax {
+                novel.extend(
+                    text.lines()
+                        .filter_map(|line| self.l3_dedup.accept_ax_line(line)),
+                );
             }
+            novel.extend(
+                ocr_lines
+                    .iter()
+                    .filter_map(|line| self.l3_dedup.accept_line(line)),
+            );
+            novel
         };
-
-        // L3: Sort reading order & apply NFKC + FxHash + Trigram/Bigram Jaccard deduplication
-        let mut novel_lines = Vec::new();
-        let mut added_chars = 0_usize;
-        for line in ordered_lines {
-            if let Some(accepted) = self.l3_dedup.accept_line(&line) {
-                added_chars += accepted.chars().count() + 1;
-                novel_lines.push(accepted);
-            }
-        }
+        let added_chars: usize = novel_lines.iter().map(|s| s.chars().count() + 1).sum();
 
         if novel_lines.is_empty() && (frame_record.is_none() || self.active.is_none()) {
             return flushed;
@@ -772,6 +814,48 @@ impl CleaningPipeline {
         flushed
     }
 
+    // Preserve repeated lines within a frame and reversions (PASS -> FAIL -> PASS).
+    // Compare only adjacent verified layouts. Bounded LCS handles edits and scrolling.
+    fn layout_delta(&mut self, lines: Vec<String>) -> Vec<String> {
+        let current: Vec<_> = lines.iter().map(fx_hash).collect();
+        let previous = std::mem::replace(&mut self.previous_layout, current);
+        let current = &self.previous_layout;
+        if previous == *current {
+            return Vec::new();
+        }
+        if previous.is_empty() || previous.len().max(current.len()) > 256 {
+            return lines;
+        }
+        let mut lengths = vec![vec![0u16; current.len() + 1]; previous.len() + 1];
+        for (i, a) in previous.iter().enumerate() {
+            for (j, b) in current.iter().enumerate() {
+                lengths[i + 1][j + 1] = if a == b {
+                    lengths[i][j] + 1
+                } else {
+                    lengths[i + 1][j].max(lengths[i][j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (previous.len(), current.len());
+        let mut keep = vec![true; current.len()];
+        while i > 0 && j > 0 {
+            if previous[i - 1] == current[j - 1] {
+                keep[j - 1] = false;
+                i -= 1;
+                j -= 1;
+            } else if lengths[i - 1][j] > lengths[i][j - 1] {
+                i -= 1;
+            } else {
+                j -= 1;
+            }
+        }
+        lines
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(line, keep)| keep.then_some(line))
+            .collect()
+    }
+
     // Unchanged observations prove dwell, but must not continually dirty
     // checkpoints or reset the quiet-screen timer.
     pub(crate) fn observe_static(&mut self, at: i64) {
@@ -800,6 +884,7 @@ impl CleaningPipeline {
     pub fn flush(&mut self, _now_ts: i64) -> Option<FlushedSessionBatch> {
         let mut buf = self.active.take()?;
         self.l3_dedup.clear();
+        self.previous_layout.clear();
         buf.dirty_since?;
         Some(FlushedSessionBatch {
             existing: buf.existing,

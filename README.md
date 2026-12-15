@@ -132,7 +132,7 @@ MCP ships with Capy. If a client points to a development build or a version-spec
 
 - **Recall human-perspective context.** One-step MCP setup for 30+ clients (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Copilot, OpenCode, Hermes Agent, OpenClaw and more—see full list below; run `capy agents --snippet` for others), giving any agent fast cross-window context lookup.
 - **Verify sources and replay.** Inspect original text by time, app or keyword, and scrub through saved snapshots on a timeline in the native Shuttle viewer.
-- **Native and lightweight.** Capy uses Rust and Apple Vision OCR, runs locally and sends no telemetry. The local v0.2.0 build compressed to **6.6 MB**. The daemon used about **9 MiB** of memory at idle, and median search latency across 50,000 encrypted records was **0.6–3.2 ms** ([benchmarks](./docs/security-and-performance.md)).
+- **Native macOS app.** Capy uses Rust and Apple Vision OCR, runs locally and sends no telemetry. In everyday use, we estimate the background process averages **50 MiB of memory** and **7% CPU**. In [search benchmarks](./docs/security-and-performance.md) with 50,000 encrypted records, median latency ranged from **0.6 to 3.2 ms**.
 - **Local encrypted storage.** History stays on your Mac, encrypted with SQLCipher (AES-256) using keys in macOS Keychain, with local screenshots encrypted as well.
 - **Privacy filtering and access control.** Filters out password managers, sensitive window titles and URLs by default, with customizable allowlist and denylist rules; MCP image sharing is off by default, and agent access can be paused at any time.
 
@@ -153,7 +153,7 @@ flowchart LR
   style G fill:#fff1e5,stroke:#b26b42,color:#763a18
 ```
 
-Capy queries saved records only. Full mode supports screenshot replay, Balanced saves text only, and Lite currently reads only visible TextEdit text through Accessibility. MCP screenshot sharing is off by default.
+Capy queries saved records only. Full supports screenshot replay. In TextEdit, it keeps visible text from Accessibility and uses OCR to fill in missing text, including words in images. Other apps use OCR. Balanced saves text only. Lite reads visible TextEdit text through Accessibility only. MCP screenshot sharing is off by default.
 
 </details>
 
@@ -298,9 +298,11 @@ Run `capy privacy` to check the current state. **Optional actions** lists comman
 - **How do I keep text only without saving screenshots?**<br>
   Run `capy mode balanced` to stop saving new screenshots, or configure screenshot retention days and `max_storage_gb` to cap media storage.
 - **Will running it in the background drain battery or wear out my SSD?**<br>
-  Capy uses grayscale change detection to skip static screens and automatically pauses capture and OCR outside working hours, while locked, or when idle (~0.02% avg CPU and ~9 MiB RSS at idle). If you want minimal disk writes, `capy mode balanced` saves encrypted text only with no screenshots (~47 MiB for 50,000 sessions); Full mode automatically expires screenshots after 7 days by default and supports a configurable `max_storage_gb` cap (see [Security and performance](./docs/security-and-performance.md)).
+  Capy skips unchanged screens and pauses capture and OCR outside working hours, while locked, or when idle. CPU usage varies with screen activity. The [off-hours benchmark](./docs/security-and-performance.md) measured the daemon with capture and OCR paused.
+
+  With screenshots enabled, a rough storage estimate is **300 MiB**, including **30 MiB** for the database and **270 MiB** for screenshots. Actual usage depends on the number of records and how long you keep screenshots. To reduce writes, use `capy mode balanced` to stop saving new screenshots. Full mode keeps screenshots for 7 days by default.
 - **How does Capy differ from Screenpipe or Rewind?**<br>
-  Capy is smaller and narrower in scope. It is a ~6.6 MB native macOS tool (Rust + Apple Vision) that runs locally with no cloud backend and does not record audio or video. It focuses on giving coding agents like Claude Code, Codex, and Cursor read-only MCP access to saved foreground text, with Shuttle for visual replay.
+  Capy runs locally on macOS with no cloud backend and does not record audio or video. The [v0.4.8 download](https://github.com/tajpure/Capy/releases/tag/v0.4.8) is about **9.7 MB**. Capy gives coding agents like Claude Code, Codex, and Cursor read-only MCP access to saved foreground text, with Shuttle for visual replay.
 - **Are Intel Macs supported?**<br>
   Capy currently requires an Apple Silicon Mac running macOS 14 or later.
 

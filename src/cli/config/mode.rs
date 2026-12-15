@@ -23,7 +23,7 @@ pub(in crate::cli) fn pick(ui: &Theme, config: &CapyConfig) -> Result<Option<Cap
             CaptureMode::Full if compact => ("Full", format!("Images · {days} days")),
             CaptureMode::Balanced if compact => ("Balanced", "Text only · OCR".into()),
             CaptureMode::Lite if compact => ("Lite", "TextEdit only".into()),
-            CaptureMode::Full => ("Full", format!("{days} days of images · OCR and replay")),
+            CaptureMode::Full => ("Full", format!("AX + OCR · {days} days of replay")),
             CaptureMode::Balanced => ("Balanced", "Text only · OCR and Accessibility".into()),
             CaptureMode::Lite => ("Lite", "TextEdit only · no screenshots".into()),
             CaptureMode::Legacy => unreachable!(),

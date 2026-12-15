@@ -295,6 +295,7 @@ fn show_config(paths: &CapyPaths, as_json: bool, update: Option<(bool, usize)>) 
             "checkpoint_secs": config.checkpoint_secs,
             "event_capture": config.event_capture,
             "capture_diagnostics": config.capture_diagnostics,
+            "balanced_region_ocr": config.balanced_region_ocr,
             "retention_days": config.retention_days,
             "retention": config.retention,
             "backup": config.backup,
@@ -410,6 +411,14 @@ fn show_config(paths: &CapyPaths, as_json: bool, update: Option<(bool, usize)>) 
             "off"
         },
     );
+    ui.print_kv(
+        "Balanced region OCR (experimental)",
+        if config.balanced_region_ocr {
+            "on"
+        } else {
+            "off"
+        },
+    );
     ui.print_kv("OCR Level", &ui.bold(&config.ocr_level));
     ui.print_kv(
         "Idle Threshold",
@@ -520,6 +529,7 @@ impl ConfigPatch {
             event_capture,
             checkpoint_secs,
             capture_diagnostics,
+            balanced_region_ocr,
             retention_days,
             capture_interval_ms,
             ocr_level,
@@ -545,6 +555,9 @@ impl ConfigPatch {
         }
         if let Some(raw) = event_capture {
             config.event_capture = parse_toggle_flag(&raw)?;
+        }
+        if let Some(raw) = balanced_region_ocr {
+            config.balanced_region_ocr = parse_toggle_flag(&raw)?;
         }
         if let Some(raw) = capture_diagnostics {
             config.capture_diagnostics = parse_toggle_flag(&raw)?;

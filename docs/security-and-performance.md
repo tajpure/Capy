@@ -59,9 +59,11 @@ Measured on Apple M1 (8-core, 8 GiB RAM, macOS 14.6) using Release builds:
 - **Change detection:** Local grayscale diffing skips static screens so Vision OCR does not re-run unnecessarily.
 - **Working hours and idle pausing:** Capture and OCR pause automatically outside configured working hours, while locked, or when idle.
 - **Three capture modes:**
-  - `Full` (default): Vision OCR + encrypted screenshots (7-day default retention) for Shuttle visual playback.
-  - `Balanced`: Text and indexes only, no new screenshots saved.
-  - `Lite`: Accessibility-only text pilot mode without screenshot/OCR fallback.
+  - `Full` (default): Saves encrypted screenshots for Shuttle replay (7 days by default). In TextEdit, visible Accessibility text takes precedence over duplicate Vision OCR lines from the same window. Other apps use OCR.
+  - `Balanced`: Uses visible Accessibility text in TextEdit when available and otherwise falls back to OCR. Saves text and indexes only, without new screenshots.
+  - `Lite`: Reads only visible TextEdit text via Accessibility, without screenshots or OCR.
+
+In Balanced mode, `capy config set --balanced-region-ocr on` enables experimental regional OCR in TextEdit. Capy samples the window in memory even when Accessibility returns text, so it can read embedded images. It falls back to whole-window OCR when needed and saves no new screenshots. This option is off by default. Use `capy config set --balanced-region-ocr off` to disable it.
 
 ### Measurement boundaries
 

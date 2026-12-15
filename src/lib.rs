@@ -8,6 +8,7 @@ pub mod init;
 pub mod macos_apps;
 pub mod maintenance;
 pub mod mcp;
+pub mod parser_dsl;
 pub mod pipeline;
 pub mod privacy;
 pub mod redact;

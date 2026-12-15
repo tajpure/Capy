@@ -23,7 +23,7 @@ use clap::{CommandFactory, Parser};
 use config::cmd_config;
 use daemon::{cmd_start, cmd_status, cmd_stop, resolve_sibling_capyd};
 use data::{cmd_burn, cmd_clean, cmd_export, cmd_import, local_midnight};
-use query::{cmd_audit, cmd_pin, cmd_read, cmd_resume, cmd_search, cmd_timeline};
+use query::{cmd_audit, cmd_parse, cmd_pin, cmd_read, cmd_resume, cmd_search, cmd_timeline};
 use shuttle::{cmd_shuttle, cmd_shuttle_export};
 use std::io::{self, IsTerminal, Write};
 use uninstall::cmd_uninstall;
@@ -150,6 +150,7 @@ pub(super) fn run() -> Result<()> {
             session,
             json,
         } => cmd_pin(&paths, note.as_deref(), session, json),
+        Commands::Parse { session, raw, json } => cmd_parse(&paths, session, raw, json),
         Commands::Audit {
             limit,
             json,

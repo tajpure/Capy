@@ -473,6 +473,118 @@ pub(super) fn cmd_pin(
     Ok(())
 }
 
+pub(super) fn cmd_parse(
+    paths: &CapyPaths,
+    session_id: Option<i64>,
+    show_raw: bool,
+    as_json: bool,
+) -> Result<()> {
+    let db = CapyDb::open_read_only(&paths.db_file)?;
+    let detail = if let Some(sid) = session_id {
+        db.read_session_detail(sid)?
+            .ok_or_else(|| anyhow!("Session #{sid} not found"))?
+    } else {
+        let latest = db
+            .search_sessions("", None, None, 1, 160)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("No saved sessions found"))?;
+        db.read_session_detail(latest.session_id)?
+            .ok_or_else(|| anyhow!("Session #{} not found", latest.session_id))?
+    };
+
+    let s = &detail.session;
+    let ocr_frames: Vec<_> = detail.frames.iter().filter(|f| f.has_ocr_boxes).collect();
+    let start = ocr_frames.len().saturating_sub(8);
+    let mut frames_boxes = Vec::new();
+    for f in &ocr_frames[start..] {
+        if let Ok(boxes) = db.frame_ocr(s.id, f.id) {
+            if !boxes.is_empty() {
+                frames_boxes.push(boxes);
+            }
+        }
+    }
+
+    let raw_text = capy::redact::redact_secrets(&s.content);
+    let parsed = capy::parser_dsl::default_registry().clean_session(
+        &s.app_bundle_id,
+        &s.app_name,
+        &raw_text,
+        &frames_boxes,
+        None,
+    );
+    let raw_chars = raw_text.chars().count();
+    let parsed_chars = parsed.text.chars().count();
+    let raw_tokens = capy::pipeline::estimate_tokens(&raw_text);
+    let parsed_tokens = capy::pipeline::estimate_tokens(&parsed.text);
+    let saved_pct = if raw_chars > 0 {
+        ((raw_chars as f64 - parsed_chars as f64) / raw_chars as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "session_id": s.id,
+                "app_name": s.app_name,
+                "app_bundle_id": s.app_bundle_id,
+                "ocr_frames_available": ocr_frames.len(),
+                "raw_chars": raw_chars,
+                "parsed_chars": parsed_chars,
+                "raw_tokens_est": raw_tokens,
+                "parsed_tokens_est": parsed_tokens,
+                "saved_percent": (saved_pct * 10.0).round() / 10.0,
+                "parsed": parsed,
+            }))?
+        );
+        return Ok(());
+    }
+
+    let ui = Theme::detect();
+    ui.print_header(
+        &format!("Capy Parse · Session #{}", s.id),
+        &format!("{} ({})", s.app_name, s.app_bundle_id),
+    );
+    let rule_label = parsed
+        .rule_id
+        .as_deref()
+        .map(|id| format!("{id} ({})", parsed.kind))
+        .unwrap_or_else(|| "none (passthrough)".into());
+    println!("  {}  {}", ui.dim("Rule:"), ui.bold(&rule_label));
+    println!(
+        "  {}  region_cropped={}  frames_used={}/{}  dropped_lines={}  folded_lines={}  fallback={}",
+        ui.dim("Stats:"),
+        parsed.region_cropped,
+        parsed.frames_used,
+        ocr_frames.len(),
+        parsed.dropped_lines,
+        parsed.folded_lines,
+        parsed.used_fallback
+    );
+    println!(
+        "  {}  {} chars (~{} tok) → {} chars (~{} tok)  {}",
+        ui.dim("Size:"),
+        raw_chars,
+        raw_tokens,
+        parsed_chars,
+        parsed_tokens,
+        if saved_pct > 0.5 {
+            ui.green(&format!("-{saved_pct:.1}%"))
+        } else {
+            ui.dim(&format!("{saved_pct:+.1}%"))
+        }
+    );
+    if show_raw {
+        ui.print_section("Raw");
+        println!("{raw_text}");
+    }
+    ui.print_section("Parsed");
+    println!("{}", parsed.text);
+    Ok(())
+}
+
 pub(super) fn cmd_audit(
     paths: &CapyPaths,
     limit: usize,

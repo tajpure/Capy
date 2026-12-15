@@ -269,6 +269,18 @@ pub(super) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Preview how the declarative parser DSL cleans a saved session (defaults to latest)
+    Parse {
+        /// Specific session ID to inspect (defaults to the most recent session)
+        #[arg(long)]
+        session: Option<i64>,
+        /// Also print the raw original text before DSL parsing
+        #[arg(long)]
+        raw: bool,
+        /// Format output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// View lightweight local audit log of recent MCP client reads
     Audit {
         /// List returned session IDs, source apps and content types without opening history
@@ -584,7 +596,7 @@ pub(super) struct CleanArgs {
 
 #[derive(Debug, clap::Args, Default, PartialEq)]
 pub(super) struct ConfigPatch {
-    /// Capture policy: full (default for new installs, image replay), balanced (AX + OCR, text only), lite (TextEdit AX only), legacy (original OCR policy)
+    /// Capture policy: full (default, AX + OCR with image replay), balanced (AX + OCR, text only), lite (TextEdit AX only), legacy (original OCR policy)
     #[arg(long, value_enum, alias = "capture-mode")]
     pub(super) mode: Option<CaptureMode>,
     /// Enable coalesced app and accessibility change notifications (on/off)
@@ -596,6 +608,9 @@ pub(super) struct ConfigPatch {
     /// Write local aggregate capture timings for status --json (on/off)
     #[arg(long)]
     pub(super) capture_diagnostics: Option<String>,
+    /// Experimental Balanced mode: inspect uncovered TextEdit regions with OCR (on/off)
+    #[arg(long)]
+    pub(super) balanced_region_ocr: Option<String>,
     /// Media retention in days (default 7). Full requires positive image retention. Use --mode balanced for text only.
     #[arg(long)]
     pub(super) retention_days: Option<u32>,

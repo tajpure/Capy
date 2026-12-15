@@ -400,6 +400,8 @@ pub struct CapyConfig {
     pub event_capture: bool,
     pub checkpoint_secs: u64,
     pub capture_diagnostics: bool,
+    /// Opt in to image sampling for mixed TextEdit documents, without saving images.
+    pub balanced_region_ocr: bool,
     pub retention: Retention,
     pub backup: BackupSchedule,
     /// Default media retention in days, unless overridden in [retention].
@@ -439,6 +441,7 @@ impl Default for CapyConfig {
             event_capture: false,
             checkpoint_secs: 5,
             capture_diagnostics: false,
+            balanced_region_ocr: false,
             retention_days: DEFAULT_RETENTION_DAYS,
             retention: Retention::default(),
             backup: BackupSchedule::default(),
@@ -831,7 +834,7 @@ impl CapyConfig {
         let body = toml::to_string_pretty(self).context("Failed to serialize config")?;
         let header = "# Capy — Local cross-window context sharing tool for macOS (~/.config/capy/config.toml)\n\
                       # Zero-cloud, configurable visual auto-wipe, ready for any AI.\n\
-                      # capture_mode: full (OCR + replay), balanced (text only), lite (TextEdit only).\n\
+                      # capture_mode: full (AX + OCR + replay), balanced (text only), lite (TextEdit only).\n\
                       # Full requires positive image retention. Legacy follows the original OCR policy.\n\n";
         Ok(format!("{header}{body}"))
     }

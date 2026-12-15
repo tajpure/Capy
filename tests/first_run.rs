@@ -292,6 +292,28 @@ fn privacy_distinguishes_configured_assistants_from_paused_access() {
 }
 
 #[test]
+fn balanced_region_ocr_is_independent_of_mode_and_retention() {
+    let s = Sandbox::new("balanced-regions");
+    let show = || serde_json::from_str::<Value>(&s.run(&["config", "show", "--json"])).unwrap();
+    assert_eq!(show()["balanced_region_ocr"], false);
+    s.run(&[
+        "config",
+        "set",
+        "--mode",
+        "balanced",
+        "--balanced-region-ocr",
+        "on",
+    ]);
+    let config = show();
+    assert_eq!(config["balanced_region_ocr"], true);
+    assert_eq!(config["capture_mode"], "balanced");
+    assert_eq!(config["save_images"], false);
+    s.run(&["config", "set", "--balanced-region-ocr", "off"]);
+    assert_eq!(show()["balanced_region_ocr"], false);
+    assert_eq!(show()["capture_mode"], "balanced");
+}
+
+#[test]
 fn new_installation_policy_and_external_rules() {
     let s = Sandbox::new("policy");
     s.run(&["stop"]);

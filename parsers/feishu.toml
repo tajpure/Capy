@@ -1,0 +1,45 @@
+id = "feishu"
+kind = "chat"
+match_bundles = [
+  "com.electron.lark",
+  "com.bytedance.feishu",
+  "com.tinyspeck.slackmacgap",
+  "com.alibaba.DingTalkMac",
+  "com.laiwang.DingTalk",
+]
+match_apps = ["Feishu", "飞书", "Lark", "Slack", "DingTalk", "钉钉"]
+
+[regions]
+header = { x = [0.24, 0.96], y = [0.02, 0.11] }
+body = { x = [0.24, 0.98], y = [0.11, 0.84] }
+
+[parse]
+drop_exact = [
+  "搜索",
+  "Search",
+  "消息",
+  "云文档",
+  "工作台",
+  "日历",
+  "会议",
+  "邮箱",
+  "通讯录",
+  "任务",
+  "知识库",
+  "发送",
+  "Send",
+  "置顶",
+  "Pin",
+  "Threads",
+  "Huddles",
+  "Drafts & sent",
+]
+drop_prefixes = [
+  "发送给 ",
+  "Message #",
+  "按 Enter 发送",
+]
+keep_keywords = ["error", "报错", "规则", "决定", "确认", "截止", "月报", "方案"]
+
+[fallback]
+min_chars = 20

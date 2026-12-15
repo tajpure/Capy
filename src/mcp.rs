@@ -1353,7 +1353,8 @@ fn handle_resume_context(
         }
     };
 
-    let mut markdown = format_resume_bundle_markdown(&bundle);
+    let primary_frames = load_primary_ocr_frames(db, &bundle.primary_sessions);
+    let mut markdown = format_resume_bundle_markdown_with_frames(&bundle, &primary_frames, topic);
     if !bundle.found && topic.is_some() && app.is_none() {
         markdown.push_str(
             "\nIf the topic was a guessed keyword for an agreed plan or unnamed work group, \
@@ -1561,7 +1562,52 @@ fn load_screenshot_bytes(db: &CapyDb, id: i64, cfg: &McpConfig) -> Option<(Strin
     mime.map(|kind| (kind.into(), bytes))
 }
 
+fn load_primary_ocr_frames(
+    db: &CapyDb,
+    primary_sessions: &[crate::db::SessionRecord],
+) -> std::collections::HashMap<i64, Vec<Vec<crate::bridge::OcrBox>>> {
+    let mut map = std::collections::HashMap::new();
+    let registry = crate::parser_dsl::default_registry();
+    for p in primary_sessions {
+        let needs_regions = registry
+            .match_rule(&p.app_bundle_id, &p.app_name)
+            .is_some_and(|r| r.regions.body.is_some());
+        if !needs_regions {
+            continue;
+        }
+        let Ok(Some(detail)) = db.read_session_detail(p.id) else {
+            continue;
+        };
+        let ocr_frames: Vec<_> = detail.frames.iter().filter(|f| f.has_ocr_boxes).collect();
+        if ocr_frames.is_empty() {
+            continue;
+        }
+        let start = ocr_frames.len().saturating_sub(8);
+        let mut collected = Vec::new();
+        for f in &ocr_frames[start..] {
+            if let Ok(boxes) = db.frame_ocr(p.id, f.id) {
+                if !boxes.is_empty() {
+                    collected.push(boxes);
+                }
+            }
+        }
+        if !collected.is_empty() {
+            map.insert(p.id, collected);
+        }
+    }
+    map
+}
+
 pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String {
+    let empty = std::collections::HashMap::new();
+    format_resume_bundle_markdown_with_frames(bundle, &empty, None)
+}
+
+fn format_resume_bundle_markdown_with_frames(
+    bundle: &crate::db::ResumeBundle,
+    primary_frames: &std::collections::HashMap<i64, Vec<Vec<crate::bridge::OcrBox>>>,
+    topic: Option<&str>,
+) -> String {
     if !bundle.candidates.is_empty() {
         let mut out = String::from(
             "Multiple tasks match. Ask the user which one to continue before reading any candidate or making changes.\n",
@@ -1630,6 +1676,24 @@ pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String
             meta.push(format!("URL: {}", redact_secrets(url)));
         }
         meta.push(format!("Shuttle: capy://session/{}", p.id));
+        let raw_redacted = redact_secrets(&p.content);
+        let max_chars = bundle
+            .truncated_session_ids
+            .contains(&p.id)
+            .then(|| raw_redacted.chars().count().max(1200));
+        let cleaned = match primary_frames.get(&p.id) {
+            Some(frames) => crate::parser_dsl::clean_session_for_resume(
+                &p.app_bundle_id,
+                &p.app_name,
+                &raw_redacted,
+                frames,
+                topic,
+                max_chars,
+            ),
+            None => {
+                crate::parser_dsl::clean_for_resume(&p.app_bundle_id, &p.app_name, &raw_redacted)
+            }
+        };
         out.push_str(&format!(
             "\n### [session_id={}] {} ({}) | {} .. {}\n{}\n```\n{}\n```\n",
             p.id,
@@ -1638,7 +1702,7 @@ pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String
             fmt_ts(p.started_at),
             fmt_ts_hm(p.ended_at),
             meta.join(" | "),
-            fold_build_noise(&redact_secrets(&p.content))
+            cleaned
         ));
     }
 
@@ -1749,77 +1813,6 @@ fn format_duration_compact(secs: i64) -> String {
     } else {
         format!("{secs}s")
     }
-}
-
-fn is_build_noise_line(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("error")
-        || lower.contains("warning")
-        || lower.contains("failed")
-        || lower.contains("panicked")
-        || trimmed.contains("FAIL")
-        || trimmed.contains("PASS")
-    {
-        return false;
-    }
-    const PREFIXES: &[&str] = &[
-        "Compiling ",
-        "Downloading ",
-        "Downloaded ",
-        "Checking ",
-        "Updating crates.io",
-        "Locking ",
-        "Fetching ",
-        "Counting objects:",
-        "Compressing objects:",
-        "Writing objects:",
-        "Receiving objects:",
-        "Resolving deltas:",
-        "remote: Counting objects:",
-        "remote: Compressing objects:",
-        "remote: Resolving deltas:",
-    ];
-    PREFIXES.iter().any(|p| trimmed.starts_with(p))
-}
-
-/// Deterministically collapse runs of 3+ repetitive build/transfer progress lines
-/// in `resume_context` excerpts while keeping the first and last line of each run.
-fn fold_build_noise(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() < 3 {
-        return text.to_string();
-    }
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    let mut i = 0;
-    while i < lines.len() {
-        if is_build_noise_line(lines[i]) {
-            let start = i;
-            while i < lines.len() && is_build_noise_line(lines[i]) {
-                i += 1;
-            }
-            let run_len = i - start;
-            if run_len >= 3 {
-                out.push(lines[start].to_string());
-                out.push(format!(
-                    "[... {} build/progress lines omitted ...]",
-                    run_len - 2
-                ));
-                out.push(lines[i - 1].to_string());
-            } else {
-                for line in &lines[start..i] {
-                    out.push((*line).to_string());
-                }
-            }
-        } else {
-            out.push(lines[i].to_string());
-            i += 1;
-        }
-    }
-    out.join("\n")
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -2509,26 +2502,7 @@ mod tests {
     }
 
     #[test]
-    fn fold_build_noise_collapses_repetitive_lines_without_hiding_errors() {
-        let raw = "\
-$ cargo build
-   Compiling serde v1.0.200
-   Compiling anyhow v1.0.86
-   Compiling rusqlite v0.32.0
-   Compiling capy v0.4.7
-error[E0308]: mismatched types
-   Compiling unrelated v0.1.0
-   Compiling second v0.1.0
-Finished";
-        let folded = fold_build_noise(raw);
-        assert!(folded.contains("Compiling serde v1.0.200"));
-        assert!(folded.contains("[... 2 build/progress lines omitted ...]"));
-        assert!(folded.contains("Compiling capy v0.4.7"));
-        assert!(folded.contains("error[E0308]: mismatched types"));
-        // 2-line run is kept intact
-        assert!(folded.contains("Compiling unrelated v0.1.0"));
-        assert!(folded.contains("Compiling second v0.1.0"));
-
+    fn format_duration_compact_uses_largest_clean_unit() {
         assert_eq!(format_duration_compact(900), "15m");
         assert_eq!(format_duration_compact(1800), "30m");
         assert_eq!(format_duration_compact(86400 * 7), "7d");

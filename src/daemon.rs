@@ -434,39 +434,53 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         }
 
         let mode = self.config.capture_mode;
-        if matches!(mode, CaptureMode::Lite | CaptureMode::Balanced) {
-            let mut result = VisibleText::Unavailable;
-            if self.ax_retry.is_none_or(|next| Instant::now() >= next) {
-                let start = Instant::now();
-                result = self.provider.visible_text()?;
-                self.metrics.ax.elapsed(start);
-            }
-            match result {
-                VisibleText::Text(text) => {
-                    if !self.provider.context_valid(&ctx)? {
-                        return self.pause(now_ts, TickOutcome::SkippedPrivacy("window_changed"));
-                    }
-                    self.metrics.ax_hits += 1;
-                    let hash = crate::pipeline::fx_hash(&text);
-                    if self.last_visible.replace(hash) == Some(hash) {
-                        self.stable_text = self.stable_text.saturating_add(1);
-                        self.pipeline.observe_static(now_ts);
-                        return Ok(TickOutcome::SkippedStaticDiff);
-                    }
-                    self.stable_text = 0;
-                    self.prev_signature = None;
-                    self.high_motion_streak = 0;
-                    self.empty_retry_at = None;
-                    self.last_capture = Some(Instant::now());
-                    return self.ingest(now_ts, &ctx, &[], None, Some(&text));
+        let regional = mode == CaptureMode::Balanced && self.config.balanced_region_ocr;
+        let spatial = mode == CaptureMode::Full || regional;
+        let mut ax_text = None;
+        if mode != CaptureMode::Legacy && self.ax_retry.is_none_or(|next| Instant::now() >= next) {
+            let start = Instant::now();
+            let result = if spatial {
+                self.provider.visible_layout()?
+            } else {
+                self.provider.visible_text()?
+            };
+            self.metrics.ax.elapsed(start);
+            match &result {
+                VisibleText::Text(text) if !text.trim().is_empty() => ax_text = Some(result),
+                VisibleText::Layout(layout)
+                    if layout.lines.iter().any(|l| !l.text.trim().is_empty()) =>
+                {
+                    ax_text = Some(result)
                 }
                 VisibleText::Blocked => {
                     return self.pause(now_ts, TickOutcome::SkippedPrivacy("ax_scope"))
                 }
                 VisibleText::Timeout => {
+                    self.metrics.ax_timeouts += 1;
                     self.ax_retry = Some(Instant::now() + Duration::from_secs(30))
                 }
-                VisibleText::Unavailable => {}
+                _ => {}
+            }
+        }
+        let ax_hash = ax_text.as_ref().map(VisibleText::fingerprint);
+        if !spatial && mode != CaptureMode::Legacy {
+            if let Some(text) = ax_text.as_ref() {
+                if !self.provider.context_valid(&ctx)? {
+                    return self.pause(now_ts, TickOutcome::SkippedPrivacy("window_changed"));
+                }
+                self.metrics.ax_hits += 1;
+                if self.last_visible == ax_hash {
+                    self.stable_text = self.stable_text.saturating_add(1);
+                    self.pipeline.observe_static(now_ts);
+                    return Ok(TickOutcome::SkippedStaticDiff);
+                }
+                self.last_visible = ax_hash;
+                self.stable_text = 0;
+                self.prev_signature = None;
+                self.high_motion_streak = 0;
+                self.empty_retry_at = None;
+                self.last_capture = Some(Instant::now());
+                return self.ingest(now_ts, &ctx, &[], None, Some(text));
             }
             self.stable_text = 0;
             self.last_visible = None;
@@ -476,6 +490,18 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             }
         }
 
+        let mut covered_rects = Vec::new();
+        if let Some(VisibleText::Layout(layout)) = &ax_text {
+            if regional && ctx.app_bundle_id == "com.apple.TextEdit" {
+                covered_rects.extend(
+                    layout
+                        .lines
+                        .iter()
+                        .filter(|l| l.coverage_safe)
+                        .filter_map(|l| l.rect),
+                );
+            }
+        }
         let snapshot_path: Option<PathBuf> = if self.config.save_images() {
             let day_folder = now.format("%Y-%m-%d").to_string();
             let file_name = format!("frame_{}_{}.heic", now_ts, now.timestamp_subsec_millis());
@@ -497,7 +523,8 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             prev_signature: self.prev_signature.as_deref(),
             // A motion sample is useful for detecting continued video, but
             // the first settled page still needs its own recognition pass.
-            min_diff_ratio: if self.high_motion_streak > 0 {
+            // A one-character edit can fall below the image diff threshold.
+            min_diff_ratio: if self.high_motion_streak > 0 || ax_hash != self.last_visible {
                 0.0
             } else {
                 self.config.min_frame_diff_ratio
@@ -505,6 +532,8 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             high_motion_ratio: self.config.fullscreen_video_diff_ratio,
             is_fullscreen: ctx.is_fullscreen,
             use_fast_ocr,
+            has_visible_text: ax_text.is_some(),
+            covered_rects: &covered_rects,
             window_bounds: ctx.window_bounds,
             snapshot: snapshot_path.as_ref().map(|_| &mut snapshot),
         })?;
@@ -560,15 +589,31 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                 self.metrics.scope_skips += 1;
                 return self.pause(now_ts, TickOutcome::SkippedPrivacy("window_unavailable"));
             }
+            "ok_regions" if !covered_rects.is_empty() => self.metrics.region_ocr_hits += 1,
+            "ok" if !covered_rects.is_empty() => self.metrics.region_ocr_fallbacks += 1,
             "ok" => {}
             _ => anyhow::bail!("Frame capture failed"),
         }
         if !self.provider.context_valid(&ctx)? {
             return self.pause(now_ts, TickOutcome::SkippedPrivacy("window_changed"));
         }
+        // Same document title and window ID do not prove that the visible
+        // range or content stayed unchanged during screenshot and OCR.
+        if let Some(before @ VisibleText::Layout(_)) = &ax_text {
+            let start = Instant::now();
+            let after = self.provider.visible_layout()?;
+            self.metrics.ax.elapsed(start);
+            if before != &after {
+                self.metrics.ax_layout_changes += 1;
+                return self.pause(now_ts, TickOutcome::SkippedPrivacy("ax_changed"));
+            }
+        }
         self.high_motion_streak = 0;
         self.prev_signature = self.provider.take_signature();
-        if capture.boxes.is_empty() {
+        self.last_visible = ax_hash;
+        if ax_text.is_some() {
+            self.metrics.ax_hits += 1;
+        } else if capture.boxes.is_empty() {
             // Retry once promptly, then let genuinely blank screens rest.
             if self.empty_retry_at.is_none() {
                 self.prev_signature = None;
@@ -579,33 +624,29 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         }
         self.empty_retry_at = None;
 
-        let frame_record = if self.config.save_images() && !capture.boxes.is_empty() {
-            if let Some(snap_path) = snapshot_path {
-                let zstd_boxes = compress_ocr_boxes(&capture.boxes).ok();
-                let recorded_path = if !snapshot.is_empty() {
-                    self.db.save_snapshot(&snap_path, &snapshot)?;
-                    snap_path.to_string_lossy().into_owned()
-                } else {
-                    String::new()
-                };
-                if !recorded_path.is_empty() || zstd_boxes.is_some() {
-                    Some(NewFrame {
-                        video_chunk_path: recorded_path,
-                        frame_offset_ms: 0,
-                        ocr_boxes_zstd: zstd_boxes,
-                        captured_at: now_ts,
-                    })
-                } else {
-                    None
-                }
-            } else {
+        let frame_record = if let Some(snap_path) = snapshot_path {
+            let ocr_boxes_zstd = if capture.boxes.is_empty() {
                 None
-            }
+            } else {
+                compress_ocr_boxes(&capture.boxes).ok()
+            };
+            let video_chunk_path = if !snapshot.is_empty() {
+                self.db.save_snapshot(&snap_path, &snapshot)?;
+                snap_path.to_string_lossy().into_owned()
+            } else {
+                String::new()
+            };
+            (!video_chunk_path.is_empty() || ocr_boxes_zstd.is_some()).then_some(NewFrame {
+                video_chunk_path,
+                frame_offset_ms: 0,
+                ocr_boxes_zstd,
+                captured_at: now_ts,
+            })
         } else {
             None
         };
 
-        self.ingest(now_ts, &ctx, &capture.boxes, frame_record, None)
+        self.ingest(now_ts, &ctx, &capture.boxes, frame_record, ax_text.as_ref())
     }
 
     fn ingest(
@@ -614,7 +655,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         ctx: &crate::bridge::ContextSnapshot,
         boxes: &[crate::bridge::OcrBox],
         frame_record: Option<NewFrame>,
-        text: Option<&str>,
+        ax_text: Option<&VisibleText>,
     ) -> Result<TickOutcome> {
         let start = Instant::now();
         let stored = frame_record
@@ -623,17 +664,20 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             .filter(|p| !p.is_empty());
         let (anchor, pane_text) = crate::app_ocr::parse(ctx, boxes, &self.config.anchors);
         let boxes_count = boxes.len();
-        self.pending.extend(self.pipeline.ingest(Observation {
-            now_ts,
-            app_bundle_id: &ctx.app_bundle_id,
-            app_name: &ctx.app_name,
-            window_title: ctx.window_title.as_deref(),
-            url: ctx.url.as_deref(),
-            context_anchor: anchor.as_deref(),
-            raw_boxes: boxes,
-            frame_record,
-            visible_text: text.or(pane_text.as_deref()),
-        }));
+        self.pending.extend(self.pipeline.ingest_with_ax(
+            Observation {
+                now_ts,
+                app_bundle_id: &ctx.app_bundle_id,
+                app_name: &ctx.app_name,
+                window_title: ctx.window_title.as_deref(),
+                url: ctx.url.as_deref(),
+                context_anchor: anchor.as_deref(),
+                raw_boxes: boxes,
+                frame_record,
+                visible_text: pane_text.as_deref(),
+            },
+            ax_text,
+        ));
         // A frame containing only filtered UI chrome has no owning session.
         if let Some(path) = stored {
             if !self.pipeline.has_active_buffer()

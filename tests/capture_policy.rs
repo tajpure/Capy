@@ -1,8 +1,8 @@
 use anyhow::Result;
 use capy::{
     bridge::{
-        CaptureFrameResponse, CaptureProvider, ContextSnapshot, OcrBox, PermissionStatus,
-        VisibleText,
+        AxLayout, AxLine, CaptureFrameResponse, CaptureProvider, ContextSnapshot, OcrBox,
+        PermissionStatus, VisibleText,
     },
     config::{CaptureMode, CapyConfig, CapyPaths},
     daemon::{DaemonEngine, TickOutcome},
@@ -28,6 +28,11 @@ struct Fake {
     ax: u32,
     writes: u32,
     visible: Option<String>,
+    page: Option<AxLayout>,
+    next_page: Option<AxLayout>,
+    region_count: usize,
+    ax_blocked: bool,
+    ax_timeout: bool,
     url: Option<String>,
     saw_previous: bool,
     text: String,
@@ -57,8 +62,25 @@ impl CaptureProvider for Fake {
             window_bounds: Some([0., 0., 800., 600.]),
         })
     }
+    fn visible_layout(&mut self) -> Result<VisibleText> {
+        if self.shots > 0 {
+            if let Some(page) = &self.next_page {
+                return Ok(VisibleText::Layout(page.clone()));
+            }
+        }
+        if let Some(page) = &self.page {
+            return Ok(VisibleText::Layout(page.clone()));
+        }
+        self.visible_text()
+    }
     fn visible_text(&mut self) -> Result<VisibleText> {
         self.ax += 1;
+        if self.ax_blocked {
+            return Ok(VisibleText::Blocked);
+        }
+        if self.ax_timeout {
+            return Ok(VisibleText::Timeout);
+        }
         Ok(self
             .visible
             .clone()
@@ -74,12 +96,16 @@ impl CaptureProvider for Fake {
         &mut self,
         request: capy::bridge::CaptureRequest<'_>,
     ) -> Result<CaptureFrameResponse> {
+        self.region_count = request.covered_rects.len();
         let prev = request.prev_signature;
         let image = request.snapshot;
         self.shots += 1;
         self.saw_previous = prev.is_some();
-        if image.is_some() {
+        if let Some(image) = image {
             self.writes += 1;
+            if request.has_visible_text {
+                image.extend_from_slice(b"synthetic frame");
+            }
         }
         let skip = self.static_after_first && self.shots > 1
             || self.force_static && prev.is_some() && request.min_diff_ratio > 0.;
@@ -365,6 +391,105 @@ fn lite_never_falls_back_or_creates_coordinates_and_races_are_discarded() -> Res
     }
     Ok(())
 }
+#[test]
+fn full_indexes_ax_first_and_keeps_ocr_supplements_and_replay() -> Result<()> {
+    let (_tmp, mut e) = engine(CaptureMode::Full)?;
+    let t = Local::now();
+    e.provider.visible = Some("if size <= limit {\n    commit_file();".into());
+    e.provider.text = "IF size < limit\n图中说明".into();
+    e.tick(t)?;
+    // A changed image still matters when the focused text is identical.
+    e.provider.text = "更新后的图片".into();
+    e.tick(t + Duration::seconds(3))?;
+    e.flush_to_db(t.timestamp() + 6)?;
+    let d = e.db.read_session_detail(1)?.unwrap();
+    assert_eq!(
+        d.session.content,
+        "if size <= limit {\n    commit_file();\n图中说明\n更新后的图片"
+    );
+    assert_eq!(d.frames.len(), 2);
+    for frame in &d.frames {
+        assert!(frame.has_ocr_boxes);
+        assert_eq!(e.db.frame_bytes(frame.id)?, b"synthetic frame");
+    }
+    assert_eq!((e.provider.ax, e.provider.shots), (2, 2));
+    Ok(())
+}
+
+#[test]
+fn full_keeps_ax_and_replay_when_vision_is_empty_and_detects_small_edits() -> Result<()> {
+    let (_tmp, mut e) = engine(CaptureMode::Full)?;
+    let t = Local::now();
+    e.provider.visible = Some("size < limit".into());
+    e.provider.boxes = Some(vec![]);
+    e.provider.force_static = true;
+    e.tick(t)?;
+    assert_eq!(
+        e.tick(t + Duration::seconds(3))?,
+        TickOutcome::SkippedStaticDiff
+    );
+    e.provider.visible = Some("size <= limit".into());
+    e.tick(t + Duration::seconds(6))?;
+    e.flush_to_db(t.timestamp() + 9)?;
+    let d = e.db.read_session_detail(1)?.unwrap();
+    assert_eq!(d.session.content, "size < limit\nsize <= limit");
+    assert_eq!(d.frames.len(), 2);
+    for frame in &d.frames {
+        assert!(!frame.has_ocr_boxes);
+        assert_eq!(e.db.frame_bytes(frame.id)?, b"synthetic frame");
+    }
+    Ok(())
+}
+
+#[test]
+fn full_rejects_blocked_ax_and_discards_both_sources_on_window_change() -> Result<()> {
+    let (_tmp, mut e) = engine(CaptureMode::Full)?;
+    let t = Local::now();
+    e.provider.ax_blocked = true;
+    assert_eq!(e.tick(t)?, TickOutcome::SkippedPrivacy("ax_scope"));
+    assert_eq!(e.provider.shots, 0);
+    e.provider.ax_blocked = false;
+    e.provider.visible = Some("private text".into());
+    e.provider.changed = true;
+    assert_eq!(
+        e.tick(t + Duration::seconds(3))?,
+        TickOutcome::SkippedPrivacy("window_changed")
+    );
+    e.flush_to_db(t.timestamp() + 6)?;
+    assert!(e.db.read_session_detail(1)?.is_none());
+    assert!(fs::read_dir(&e.paths.chunks_dir)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn full_falls_back_on_timeout_and_other_modes_keep_their_policies() -> Result<()> {
+    for mode in [
+        CaptureMode::Full,
+        CaptureMode::Balanced,
+        CaptureMode::Legacy,
+    ] {
+        let (_tmp, mut e) = engine(mode)?;
+        let t = Local::now();
+        e.provider.ax_timeout = mode == CaptureMode::Full;
+        e.provider.visible = Some("visible only".into());
+        e.provider.text = "ocr only".into();
+        e.tick(t)?;
+        e.tick(t + Duration::seconds(3))?;
+        e.flush_to_db(t.timestamp() + 6)?;
+        let d = e.db.read_session_detail(1)?.unwrap();
+        if mode == CaptureMode::Balanced {
+            assert_eq!(e.provider.shots, 0);
+            assert_eq!(d.session.content, "visible only");
+            assert!(d.frames.is_empty());
+        } else {
+            assert_eq!(e.provider.ax, u32::from(mode == CaptureMode::Full));
+            assert_eq!(d.session.content, "ocr only");
+            assert_eq!(d.frames.len(), 2);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn balanced_no_images_same_title_tab_switch_and_full_race() -> Result<()> {
     let (_tmp, mut e) = engine(CaptureMode::Balanced)?;
@@ -978,6 +1103,9 @@ fn chat_layouts_separate_conversations_before_indexing_and_preserve_frame_ocr() 
             let t = Local::now() - Duration::seconds(30);
             e.provider.app = Some(app);
             e.provider.title = Some(app);
+            if mode == CaptureMode::Full {
+                e.provider.visible = Some("侧栏摘要".into());
+            }
             for (i, title) in ["甲方•1群（12）", "乙方群(3)"].iter().enumerate() {
                 e.provider.boxes = Some(vec![
                     block(label, 0.089, 0.042),
@@ -1093,5 +1221,165 @@ fn unverified_time_cannot_turn_a_glance_into_a_task() -> Result<()> {
             assert_eq!(bundle.status(), "not_found");
         }
     }
+    Ok(())
+}
+
+fn layout(lines: &[&str]) -> AxLayout {
+    AxLayout {
+        start: 0,
+        length: lines.join("\n").encode_utf16().count(),
+        lines: lines
+            .iter()
+            .enumerate()
+            .map(|(i, text)| AxLine {
+                text: text.to_string(),
+                rect: Some([0.1, 0.1 + i as f32 * 0.1, 0.45, 0.04]),
+                coverage_safe: true,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn spatial_fusion_retains_every_reference_line_in_the_vision_fixtures() -> Result<()> {
+    use unicode_normalization::UnicodeNormalization;
+    let normalize = |line: &str| {
+        line.nfkc()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    let mut total = 0;
+    let mut strict = 0;
+    let mut pictures = 0;
+    let mut failures = Vec::new();
+    for json in include_str!("fixtures/ax_vision.jsonl").lines() {
+        #[derive(serde::Deserialize)]
+        struct Example {
+            title: String,
+            size: u32,
+            dark: bool,
+            ax: Vec<String>,
+            rects: Vec<[f32; 4]>,
+            image: Vec<String>,
+            boxes: Vec<OcrBox>,
+        }
+        let sample: Example = serde_json::from_str(json)?;
+        let (_tmp, mut e) = engine(CaptureMode::Full)?;
+        let t = Local::now();
+        let mut page = layout(&sample.ax.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(page.lines.len(), sample.rects.len());
+        for (line, r) in page.lines.iter_mut().zip(sample.rects) {
+            line.rect = Some(r);
+        }
+        e.provider.page = Some(page);
+        e.provider.boxes = Some(sample.boxes);
+        e.tick(t)?;
+        e.flush_to_db(t.timestamp() + 2)?;
+        let saved = e.db.read_session_detail(1)?.unwrap();
+        assert_eq!(saved.frames.len(), 1);
+        assert!(saved.frames[0].has_ocr_boxes);
+        let expected = sample
+            .ax
+            .iter()
+            .chain(&sample.image)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let actual = saved.session.content.lines().collect::<Vec<_>>();
+        total += expected.len();
+        strict += expected.iter().zip(&actual).filter(|(a, b)| a == b).count();
+        pictures += sample.image.len();
+        if !expected
+            .iter()
+            .map(|s| normalize(s))
+            .eq(actual.iter().map(|s| normalize(s)))
+        {
+            failures.push(format!(
+                "{} {} {}: {:?}",
+                sample.title, sample.size, sample.dark, actual
+            ));
+        }
+    }
+    assert_eq!((total, pictures), (228, 28));
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(strict >= 220, "strict: {strict}");
+    Ok(())
+}
+
+#[test]
+fn changed_ax_range_is_discarded_before_snapshot_write() -> Result<()> {
+    let (_tmp, mut e) = engine(CaptureMode::Full)?;
+    let mut page = layout(&["first"]);
+    e.provider.page = Some(page.clone());
+    page.start += 8;
+    e.provider.next_page = Some(page);
+    assert_eq!(
+        e.tick(Local::now())?,
+        TickOutcome::SkippedPrivacy("ax_changed")
+    );
+    assert!(e.db.read_session_detail(1)?.is_none());
+    assert!(fs::read_dir(&e.paths.chunks_dir)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn balanced_region_sampling_is_opt_in_and_full_keeps_whole_frame_ocr() -> Result<()> {
+    for mode in [
+        CaptureMode::Full,
+        CaptureMode::Balanced,
+        CaptureMode::Lite,
+        CaptureMode::Legacy,
+    ] {
+        let (_tmp, mut e) = engine(mode)?;
+        e.config.balanced_region_ocr = true;
+        e.provider.visible = Some("plain text".into());
+        e.provider.page = Some(layout(&["visible AX"]));
+        e.provider.text = "from image".to_owned();
+        let t = Local::now();
+        e.tick(t)?;
+        e.flush_to_db(t.timestamp() + 3)?;
+        let saved = e.db.read_session_detail(1)?.unwrap();
+        assert_eq!(
+            e.provider.region_count,
+            usize::from(mode == CaptureMode::Balanced)
+        );
+        assert_eq!(
+            saved.frames.len(),
+            usize::from(matches!(mode, CaptureMode::Full | CaptureMode::Legacy))
+        );
+        if mode == CaptureMode::Lite {
+            assert_eq!(e.provider.shots, 0);
+            assert_eq!(saved.session.content, "plain text");
+        } else if mode == CaptureMode::Legacy {
+            assert_eq!(saved.session.content, "from image");
+        } else {
+            assert_eq!(saved.session.content, "visible AX\nfrom image");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn spatial_rows_keep_repeated_code_and_reversions_across_frames() -> Result<()> {
+    let (_tmp, mut e) = engine(CaptureMode::Full)?;
+    let t = Local::now();
+    e.provider.boxes = Some(Vec::new());
+    for (i, status) in ["PASS", "PASS", "FAIL", "PASS"].iter().enumerate() {
+        e.provider.page = Some(layout(&[
+            "if (n <= 1) {",
+            "    run();",
+            "    run();",
+            "}",
+            "",
+            status,
+        ]));
+        e.tick(t + Duration::seconds(i as i64 * 3))?;
+    }
+    e.flush_to_db(t.timestamp() + 15)?;
+    let saved = e.db.read_session_detail(1)?.unwrap();
+    assert_eq!(
+        saved.session.content,
+        "if (n <= 1) {\n    run();\n    run();\n}\n\nPASS\nFAIL\nPASS"
+    );
+    assert_eq!(saved.frames.len(), 4);
     Ok(())
 }

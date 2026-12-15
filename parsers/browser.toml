@@ -1,0 +1,38 @@
+id = "browser"
+kind = "browser"
+match_bundles = [
+  "com.google.Chrome",
+  "com.apple.Safari",
+  "company.thebrowser.Browser",
+  "org.mozilla.firefox",
+  "com.microsoft.edgemac",
+  "com.brave.Browser",
+]
+match_apps = [
+  "Google Chrome",
+  "Chrome",
+  "Safari",
+  "Arc",
+  "Firefox",
+  "Microsoft Edge",
+  "Brave Browser",
+]
+
+[regions]
+body = { x = [0.0, 1.0], y = [0.11, 0.97] }
+
+[parse]
+drop_exact = [
+  "New Tab",
+  "新标签页",
+  "Bookmarks",
+  "书签",
+  "Reading List",
+  "阅读列表",
+  "Skip to content",
+  "Jump to content",
+]
+keep_keywords = ["error", "413", "404", "500", "502", "503", "exception", "failed"]
+
+[fallback]
+min_chars = 20

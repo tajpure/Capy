@@ -132,7 +132,7 @@ MCP 随 Capy 一起升级。如果客户端指向开发构建或带版本号的 
 
 - **召回人类视角上下文**。内置 30+ 主流 MCP 客户端一键接入（Claude Code、Codex、Cursor、Antigravity、Gemini CLI、Copilot、OpenCode、Hermes Agent、OpenClaw 等，详见文末列表；其他本地客户端可用 `capy agents --snippet`），为任意 Agent 提供跨窗口上下文按需快速查询能力。
 - **溯源与画面回放**。支持按时间、应用与关键词核对原文，并在原生应用 Shuttle 中按时间线回放历史画面。
-- **原生轻量**。采用 Rust 和 Apple Vision OCR，在本地运行，无遥测。v0.2.0 本地构建的压缩包约 **6.6 MB**，后台待机内存约 **9 MiB**，检索 5 万条加密记录的 P50 延迟约 **0.6–3.2 ms**（详见[安全与性能](./docs/security-and-performance.zh-CN.md)）。
+- **macOS 原生应用**。采用 Rust 和 Apple Vision OCR，在本地运行，无遥测。日常使用时，后台进程预计平均占用 **50 MiB 内存** 和 **7% CPU**。在 5 万条加密记录的[检索基准测试](./docs/security-and-performance.zh-CN.md)中，各类查询的 P50 延迟为 **0.6–3.2 ms**。
 - **本地加密存储**。所有数据默认留在本地，采用 SQLCipher（AES-256）加密并由 macOS 钥匙串托管密钥，本地截图同样加密存储。
 - **隐私过滤与可控授权**。默认过滤密码管理器等隐私应用、敏感窗口标题与网址，支持自定义黑白名单；MCP 默认不分享图片，随时一键暂停 AI 查询。
 
@@ -153,7 +153,7 @@ flowchart LR
   style G fill:#fff1e5,stroke:#b26b42,color:#763a18
 ```
 
-Capy 只查询已保存的记录。Full 模式支持截图回放，Balanced 模式只保存文字，Lite 模式目前仅通过辅助功能读取「文本编辑」里的可见文字。MCP 默认不分享截图。
+Capy 只查询已保存的记录。Full 模式支持截图回放。在「文本编辑」中，Full 优先保留辅助功能读取的可见文字，用 OCR 补充图片等区域的文字，其他应用仍使用 OCR。Balanced 只保存文字，Lite 仅通过辅助功能读取「文本编辑」的可见文字。MCP 默认不分享截图。
 
 </details>
 
@@ -298,9 +298,11 @@ capy shuttle
 - **不想保存截图、只保留文字怎么办？**<br>
   运行 `capy mode balanced` 切换为纯文本模式（停止保存新截图）；也可通过配置调整截图保留天数与 `max_storage_gb` 媒体空间上限。
 - **后台开着会很耗电或写爆 SSD 吗？**<br>
-  Capy 通过灰度变化检测跳过静止画面，在工作时段外、锁屏或空闲时自动暂停采集与 OCR（待机平均 CPU 约 0.02%、内存约 9 MiB）。如果担心 SSD 写入，使用 `capy mode balanced` 纯文本模式完全不保存截图，5 万条加密文本记录主库仅约 47 MiB；Full 模式也默认 7 天自动清理旧截图，并支持配置 `max_storage_gb` 容量上限（详见[安全与性能](./docs/security-and-performance.zh-CN.md)）。
+  Capy 会跳过静止画面，在工作时段外、锁屏或空闲时自动暂停采集与 OCR。CPU 占用随画面变化频率而异。[待机基准测试](./docs/security-and-performance.zh-CN.md)只测量了非工作时段暂停采集和 OCR 时的资源占用。
+
+  开启截图后，存储占用可按 **300 MiB** 粗估，其中数据库约 **30 MiB**，截图约 **270 MiB**。实际占用取决于记录数量和截图保留时长。要减少写入，可运行 `capy mode balanced` 停止保存新截图。Full 模式默认保留最近 7 天的截图。
 - **和 Screenpipe、Rewind 等工具有什么区别？**<br>
-  Capy 体积更小、边界更克制：它是约 6.6 MB 的 macOS 原生工具（Rust + Apple Vision），纯本地运行、不录音频和视频，核心只做两件事——给 Claude Code、Codex、Cursor 等编程助手提供只读 MCP 上下文查询，以及用 Shuttle 回看本地记录。
+  Capy 在 Mac 本地运行，无需云端服务，不录音频和视频。[v0.4.8 安装包](https://github.com/tajpure/Capy/releases/tag/v0.4.8)约 **9.7 MB**。Capy 通过只读 MCP 接口让 Claude Code、Codex、Cursor 等编程助手查询前台窗口的文字记录，也支持用 Shuttle 回看本地画面。
 - **支持 Intel Mac 吗？**<br>
   目前仅支持 Apple Silicon（M 系列）芯片且系统为 macOS 14 及以上的 Mac。
 

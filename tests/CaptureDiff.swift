@@ -227,7 +227,50 @@ struct CaptureDiff {
         CTLineDraw(CTLineCreateWithAttributedString(line), ctx)
         return ctx.makeImage()!
     }
+    static func checkVisibleTextAndRegions() {
+        let win = CGRect(x: -1280, y: -400, width: 1280, height: 800)
+        let row = CGRect(x: -1152, y: -240, width: 640, height: 40)
+        precondition(normalizedTextBounds(row, in: win) == [0.1,0.2,0.5,0.05])
+        precondition(normalizedTextBounds(row.offsetBy(dx: -200, dy: 0), in: win) == nil)
+        let text = "中文🙂\r\n  a<=b\n\n\u{fffc}"
+        let ns = text as NSString
+        let rows = visibleRows(text, start: 75, window: win, lineAt: { i in
+            let r = ns.lineRange(for: NSRange(location: i-75, length: 0))
+            return CFRange(location: 75+r.location, length: r.length)
+        }, boundsFor: { r in
+            precondition(r.location >= 75 && r.location+r.length <= 75+ns.length)
+            return row
+        })!
+        precondition(rows.map(\.text) == ["中文🙂","  a<=b","","\u{fffc}"])
+        precondition(rows.map(\.coverage_safe) == [true,true,false,false])
+        let wrapped = visibleRows("abcdef", start: 3, window: win, lineAt: { i in
+            CFRange(location: i, length: 3)
+        }, boundsFor: { _ in row })!
+        precondition(wrapped.map(\.text) == ["abc","def"])
+        precondition(visibleRows("abc", start: 1, window: win,
+            lineAt: { _ in CFRange(location: 0, length: 1) }, boundsFor: { _ in row }) == nil)
+        precondition(visibleRows("x", start: 0, window: win,
+            lineAt: { _ in nil }, boundsFor: { _ in row.offsetBy(dx: -200, dy: 0) }) == nil)
+        precondition(visibleRows(String(repeating: "a\n", count: 65), start: 0, window: win,
+            lineAt: { _ in nil }, boundsFor: { _ in row }) == nil)
+        let box = windowBox(OcrBoxPayload(text: "test", x: 0.1, y: 0.2, w: 0.5, h: 0.2, confidence: 1),
+            crop: CGRect(x: 400, y: 180, width: 800, height: 450), size: CGSize(width: 1600, height: 900))
+        precondition(abs(box.x-0.3) < 0.0001 && abs(box.y-0.3) < 0.0001 && box.w == 0.25 && box.h == 0.1)
+        let screen = sample("PASS", false, size: 24)
+        let top = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.04)
+        precondition(uncoveredRegions(screen, covered: []) == nil)
+        precondition(uncoveredRegions(screen, covered: [CGRect(x: -0.1,y: 0,width: 1,height: 1)]) == nil)
+        let bands = uncoveredRegions(screen, covered: [top])!
+        precondition(bands.count == 1 && bands[0].minY > 850)
+        let masked = CGRect(x: 0,y: 0.9,width: 0.7,height: 0.1)
+        precondition(uncoveredRegions(screen, covered: [masked])?.isEmpty == true)
+        let partial = regionOCR(screen, covered: [top], fast: false)
+        precondition(partial?.contains(where: { $0.text.contains("PASS") && $0.y > 0.9 }) == true)
+        print("Visible UTF-16 ranges, crop coordinates and regional Vision OK")
+    }
+
     static func main() {
+        checkVisibleTextAndRegions()
         checkWindowSelection()
         checkDockOcclusion()
         let blank = [UInt8](repeating: 0, count: 256 * 144)

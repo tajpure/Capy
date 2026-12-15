@@ -1,0 +1,37 @@
+id = "wechat"
+kind = "chat"
+match_bundles = ["com.tencent.xinWeChat", "com.tencent.WeWorkMac"]
+match_apps = ["WeChat", "微信", "WeCom", "企业微信"]
+
+[regions]
+header = { x = [0.28, 0.95], y = [0.02, 0.10] }
+body = { x = [0.28, 0.98], y = [0.10, 0.82] }
+
+[parse]
+drop_exact = [
+  "搜索",
+  "Search",
+  "聊天",
+  "通讯录",
+  "收藏",
+  "聊天文件",
+  "朋友圈",
+  "看一看",
+  "搜一搜",
+  "小程序面板",
+  "发送",
+  "Send",
+  "发送(S)",
+  "语音聊天",
+  "视频聊天",
+  "聊天记录",
+]
+drop_prefixes = [
+  "按 Enter 发送",
+  "Press Enter to send",
+]
+keep_keywords = ["error", "报错", "规则", "决定", "确认", "截止", "包邮", "方案"]
+self_x_min = 0.55
+
+[fallback]
+min_chars = 20

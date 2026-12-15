@@ -1,0 +1,50 @@
+id = "terminal"
+kind = "terminal"
+match_bundles = [
+  "com.apple.Terminal",
+  "com.googlecode.iterm2",
+  "dev.warp.Warp-Stable",
+  "com.mitchellh.ghostty",
+  "com.github.wez.wezterm",
+  "net.kovidgoyal.kitty",
+  "org.alacritty",
+]
+match_apps = [
+  "Terminal",
+  "终端",
+  "iTerm",
+  "iTerm2",
+  "Warp",
+  "Ghostty",
+  "WezTerm",
+  "Kitty",
+  "Alacritty",
+]
+
+[regions]
+body = { x = [0.0, 1.0], y = [0.04, 0.97] }
+
+[parse]
+keep_keywords = ["error", "warning", "failed", "panicked", "fail", "pass"]
+fold_prefixes = [
+  "Compiling ",
+  "Downloading ",
+  "Downloaded ",
+  "Checking ",
+  "Updating crates.io",
+  "Locking ",
+  "Fetching ",
+  "Counting objects:",
+  "Compressing objects:",
+  "Writing objects:",
+  "Receiving objects:",
+  "Resolving deltas:",
+  "remote: Counting objects:",
+  "remote: Compressing objects:",
+  "remote: Resolving deltas:",
+]
+fold_min_run = 3
+fold_label = "build/progress lines"
+
+[fallback]
+min_chars = 15

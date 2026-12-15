@@ -79,13 +79,54 @@ pub struct InstalledApp {
     pub running: bool,
 }
 
-#[derive(Debug, Deserialize)]
+/// Ephemeral visible lines in the verified window's top-left coordinate space.
+/// Never persist these as Vision boxes or use a missing rectangle as coverage.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AxLine {
+    pub text: String,
+    pub rect: Option<[f32; 4]>,
+    pub coverage_safe: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AxLayout {
+    pub start: usize,
+    pub length: usize,
+    pub lines: Vec<AxLine>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "status", content = "text", rename_all = "snake_case")]
 pub enum VisibleText {
     Text(String),
+    Layout(AxLayout),
     Unavailable,
     Blocked,
     Timeout,
+}
+
+impl VisibleText {
+    pub(crate) fn fingerprint(&self) -> u64 {
+        use crate::pipeline::fx_hash;
+        match self {
+            Self::Layout(page) => {
+                let rows: Vec<_> = page
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        (
+                            &line.text,
+                            line.rect.map(|r| r.map(f32::to_bits)),
+                            line.coverage_safe,
+                        )
+                    })
+                    .collect();
+                fx_hash(&(page.start, page.length, rows))
+            }
+            Self::Text(text) => fx_hash(text),
+            _ => 0,
+        }
+    }
 }
 
 pub struct CaptureRequest<'a> {
@@ -94,6 +135,9 @@ pub struct CaptureRequest<'a> {
     pub high_motion_ratio: f64,
     pub is_fullscreen: bool,
     pub use_fast_ocr: bool,
+    pub has_visible_text: bool,
+    /// Nonempty only for the opt-in Balanced experiment. No raw text crosses back.
+    pub covered_rects: &'a [[f32; 4]],
     pub window_bounds: Option<[f64; 4]>,
     pub snapshot: Option<&'a mut Vec<u8>>,
 }
@@ -107,6 +151,9 @@ pub trait CaptureProvider {
     }
     fn visible_text(&mut self) -> Result<VisibleText> {
         Ok(VisibleText::Unavailable)
+    }
+    fn visible_layout(&mut self) -> Result<VisibleText> {
+        self.visible_text()
     }
     fn window_id(&self) -> Option<u32> {
         None
@@ -138,7 +185,7 @@ extern "C" {
     fn capy_macos_request_accessibility_permission() -> bool;
     fn capy_idle_state() -> f64;
     fn capy_notifications_ready() -> bool;
-    fn capy_visible_text() -> *mut c_char;
+    fn capy_visible_text(spatial: bool) -> *mut c_char;
     fn capy_window_id() -> u32;
     fn capy_timings(values: *mut u64);
     fn capy_macos_get_context(lite: bool) -> *mut c_char;
@@ -149,6 +196,9 @@ extern "C" {
         high_motion_ratio: f64,
         is_fullscreen: bool,
         use_fast_ocr: bool,
+        has_visible_text: bool,
+        rects: *const f32,
+        rect_count: usize,
         win_x: f64,
         win_y: f64,
         win_w: f64,
@@ -403,7 +453,12 @@ impl CaptureProvider for MacOSCaptureProvider {
 
     #[cfg(target_os = "macos")]
     fn visible_text(&mut self) -> Result<VisibleText> {
-        take_swift_json(unsafe { capy_visible_text() })
+        take_swift_json(unsafe { capy_visible_text(false) })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn visible_layout(&mut self) -> Result<VisibleText> {
+        take_swift_json(unsafe { capy_visible_text(true) })
     }
 
     #[cfg(target_os = "macos")]
@@ -462,6 +517,8 @@ impl CaptureProvider for MacOSCaptureProvider {
                 high_motion_ratio,
                 is_fullscreen,
                 use_fast_ocr,
+                has_visible_text,
+                covered_rects,
                 window_bounds,
                 snapshot,
             } = request;
@@ -481,6 +538,9 @@ impl CaptureProvider for MacOSCaptureProvider {
                     high_motion_ratio,
                     is_fullscreen,
                     use_fast_ocr,
+                    has_visible_text,
+                    covered_rects.as_ptr().cast(),
+                    covered_rects.len(),
                     wx,
                     wy,
                     ww,

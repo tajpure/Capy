@@ -589,7 +589,7 @@ impl CapyDb {
     }
 
     /// Fetch only the requested frame, checking ownership again at read time.
-    pub(crate) fn frame_ocr(&self, session_id: i64, frame_id: i64) -> Result<Vec<OcrBox>> {
+    pub fn frame_ocr(&self, session_id: i64, frame_id: i64) -> Result<Vec<OcrBox>> {
         let blob: Vec<u8> = self.conn.query_row(
             "SELECT ocr_boxes_zstd FROM frames WHERE session_id = ?1 AND id = ?2
              AND length(ocr_boxes_zstd) BETWEEN 1 AND ?3",

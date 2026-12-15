@@ -509,9 +509,77 @@ private func isBrowserApp(_ id: String) -> Bool {
         "com.apple.SafariTechnologyPreview","org.mozilla.firefox","app.zen-browser.zen"].contains(id)
 }
 
+struct VisibleLine: Encodable {
+    let text: String
+    let rect: [Float]?
+    let coverage_safe: Bool
+}
+
+private struct VisibleLayout: Encodable {
+    let start, length: Int
+    let lines: [VisibleLine]
+}
+
+private struct LayoutResponse: Encodable {
+    let status = "layout"
+    let text: VisibleLayout
+}
+
+// TextEdit must pass verifiedWindow without any cropping. Normalization then
+// commutes with the whole-window downscale on both capture backends.
+func normalizedTextBounds(_ bounds: CGRect, in window: CGRect) -> [Float]? {
+    guard window.width > 0, window.height > 0, bounds.width > 0, bounds.height > 0,
+          window.contains(bounds) else { return nil }
+    return [Float((bounds.minX - window.minX) / window.width),
+            Float((bounds.minY - window.minY) / window.height),
+            Float(bounds.width / window.width), Float(bounds.height / window.height)]
+}
+
+// Only slice the already authorized visible string. AX range offsets count
+// UTF-16 units, which differ from Swift Character and UTF-8 byte offsets.
+func visibleRows(_ text: String, start: Int, window: CGRect,
+                 lineAt: (Int) -> CFRange?, boundsFor: (CFRange) -> CGRect?) -> [VisibleLine]? {
+    let source = text as NSString
+    guard start >= 0, start <= Int.max - source.length else { return nil }
+    var rows = [VisibleLine]()
+    var pos = 0
+    while pos < source.length {
+        guard rows.count < 64 else { return nil }
+        let range = lineAt(start + pos)
+        var logicalEnd = 0, contentEnd = 0
+        source.getLineStart(nil, end: &logicalEnd, contentsEnd: &contentEnd,
+                            for: NSRange(location: pos, length: 0))
+        var end = logicalEnd
+        if let range {
+            guard range.location >= 0, range.location <= start + pos, range.length > 0,
+                  range.location <= Int.max - range.length else { return nil }
+            end = min(end, range.location + range.length - start)
+            // Providers differ on whether the line terminator is included.
+            if end == contentEnd { end = logicalEnd }
+        }
+        guard end > pos, end <= source.length else { return nil }
+        let length = min(contentEnd, end) - pos
+        guard length >= 0, let slice = Range(NSRange(location: pos, length: length), in: text)
+        else { return nil }
+        let value = String(text[slice])
+        var rect: [Float]?
+        if length > 0, let bounds = boundsFor(CFRange(location: start + pos, length: length)) {
+            // Never attach clipped geometry to the full text of a partial row.
+            guard let normalized = normalizedTextBounds(bounds, in: window) else { return nil }
+            rect = normalized
+        }
+        let complete = range.map { $0.location == start + pos &&
+            $0.location + $0.length <= start + source.length } ?? false
+        rows.append(VisibleLine(text: value, rect: rect, coverage_safe:
+            complete && rect != nil && !value.contains("\u{fffc}") && !value.trimmingCharacters(in: .whitespaces).isEmpty))
+        pos = end
+    }
+    return rows
+}
+
 // Pilot only with TextEdit. Never fetch AXValue (the entire document).
 @_cdecl("capy_visible_text")
-public func capyVisibleText() -> UnsafeMutablePointer<CChar>? {
+public func capyVisibleText(_ spatial: Bool) -> UnsafeMutablePointer<CChar>? {
     autoreleasepool {
         func result(_ status: String, _ text: String? = nil) -> UnsafeMutablePointer<CChar>? {
             var response = ["status": status]
@@ -550,13 +618,50 @@ public func capyVisibleText() -> UnsafeMutablePointer<CChar>? {
         }
         var range = CFRange()
         guard AXValueGetValue(val as! AXValue,.cfRange,&range), range.location >= 0,
-              range.length > 0, range.length <= 16384 else { return result("unavailable") }
+              range.length > 0, range.length <= 16384, range.location <= Int.max - range.length
+        else { return result("unavailable") }
         var content: CFTypeRef?
         let err = AXUIElementCopyParameterizedAttributeValue(node, kAXStringForRangeParameterizedAttribute as CFString, val, &content)
         guard DispatchTime.now().uptimeNanoseconds < deadline else { return result("timeout") }
         guard err == .success, let text = content as? String, !text.isEmpty,
-              text.utf16.count <= range.length, let current = get(node,kAXVisibleCharacterRangeAttribute),
-              CFEqual(current,val), verifiedWindow(rect) != nil else { return result("blocked") }
+              text.utf16.count <= range.length else { return result("blocked") }
+        var layout: VisibleLayout?
+        if spatial {
+            func parameter(_ name: String, _ argument: CFTypeRef) -> CFTypeRef? {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { return nil }
+                AXUIElementSetMessagingTimeout(node, min(0.05, Float(deadline - now) / 1e9))
+                var value: CFTypeRef?
+                guard AXUIElementCopyParameterizedAttributeValue(node, name as CFString, argument, &value) == .success
+                else { return nil }
+                return value
+            }
+            func lineAt(_ index: Int) -> CFRange? {
+                guard let number = parameter(kAXLineForIndexParameterizedAttribute, NSNumber(value: index)) as? NSNumber,
+                      let ref = parameter(kAXRangeForLineParameterizedAttribute, number),
+                      CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+                var r = CFRange()
+                return AXValueGetValue(ref as! AXValue, .cfRange, &r) ? r : nil
+            }
+            func boundsFor(_ r: CFRange) -> CGRect? {
+                var r = r, bounds = CGRect.zero
+                guard let arg = AXValueCreate(.cfRange, &r),
+                      let value = parameter(kAXBoundsForRangeParameterizedAttribute, arg),
+                      CFGetTypeID(value) == AXValueGetTypeID(),
+                      AXValueGetValue(value as! AXValue, .cgRect, &bounds) else { return nil }
+                return bounds
+            }
+            if text.utf16.count == range.length,
+               let lines = visibleRows(text, start: range.location, window: rect, lineAt: lineAt, boundsFor: boundsFor) {
+                layout = VisibleLayout(start: range.location, length: range.length, lines: lines)
+            }
+            guard DispatchTime.now().uptimeNanoseconds < deadline else { return result("timeout") }
+        }
+        guard let current = get(node,kAXVisibleCharacterRangeAttribute), CFEqual(current,val),
+              let focused = get(app,kAXFocusedUIElementAttribute), CFEqual(focused, node),
+              verifiedWindow(rect) != nil else { return result("blocked") }
+        if let layout { return makeCString(LayoutResponse(text: layout)) }
+        if spatial { return result("unavailable") }
         return result("text", text)
     }
 }
@@ -601,9 +706,9 @@ func cropWindowImage(_ image: CGImage, window: CGRect, region: CGRect) -> CGImag
     return image.cropping(to: CGRect(x: left, y: top, width: width, height: height))
 }
 
-private func captureScreenCGImage(activeWindowRect: CGRect?) -> CGImage? {
+private func captureScreenCGImage(activeWindowRect: CGRect?, allowMenuCrop: Bool) -> CGImage? {
     guard let rect = activeWindowRect,
-          let region = verifiedWindow(rect, allowMenuCrop: true) else { return nil }
+          let region = verifiedWindow(rect, allowMenuCrop: allowMenuCrop) else { return nil }
     guard let window = activeWindow else { return nil }
     let id = window.id
     let pid = window.pid
@@ -844,6 +949,91 @@ func runVisionOCR(image: CGImage, useFastMode: Bool, luma: [UInt8]? = nil) -> [O
     return results
 }
 
+// Only the experimental Balanced path can crop OCR. Full needs complete Vision
+// boxes for frame-level evidence. nil means rerun Vision on this same window.
+func uncoveredRegions(_ image: CGImage, covered: [CGRect]) -> [CGRect]? {
+    let w = image.width, h = image.height
+    guard !covered.isEmpty, covered.count <= 64, w > 1, h > 1, w <= 4096, h <= 4096,
+          w * h <= 4_000_000 else { return nil }
+    let frame = CGRect(x: 0, y: 0, width: w, height: h)
+    let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+    var mask = [UInt8](repeating: 0, count: w * h)
+    var margin = 8
+    for r in covered {
+        guard r.width > 0, r.height > 0, unit.contains(r) else { return nil }
+        // Round inward. Pixels outside a proven text row remain candidates.
+        let x0 = Int(ceil(r.minX * CGFloat(w))), x1 = Int(floor(r.maxX * CGFloat(w)))
+        let y0 = Int(ceil(r.minY * CGFloat(h))), y1 = Int(floor(r.maxY * CGFloat(h)))
+        guard x1 > x0, y1 > y0 else { return nil }
+        margin = max(margin, (y1 - y0) / 2)
+        for y in y0..<y1 {
+            for x in x0..<x1 { mask[y*w+x] = 1 }
+        }
+    }
+    // Compare adjacent RGB pixels, including across tile boundaries. Grayscale
+    // alone misses text whose foreground and background have the same luma.
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                              bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let pixels = ctx.data?.assumingMemoryBound(to: UInt32.self) else { return nil }
+    ctx.draw(image, in: frame)
+    var bands: [CGRect] = []
+    for top in stride(from: 0, to: h, by: 16) {
+        var left = w, right = -1
+        for y in top..<min(top+16, h) {
+            for x in 0..<w {
+                let i = y*w + x
+                if mask[i] != 0 { continue }
+                if (x > 0 && pixels[i-1] != pixels[i]) || (y > 0 && pixels[i-w] != pixels[i]) {
+                    left = min(x, left)
+                    right = max(x, right)
+                }
+            }
+        }
+        if right < left { continue }
+        let block = CGRect(x: left, y: top, width: right-left+1, height: 16)
+            .insetBy(dx: -CGFloat(margin), dy: -CGFloat(margin)).intersection(frame)
+        // Keep bands disjoint so an observation never spans two OCR owners.
+        if let last = bands.last, last.maxY >= block.minY {
+            bands[bands.count-1] = last.union(block)
+        } else {
+            bands.append(block)
+            if bands.count > 3 { return nil }
+        }
+    }
+    let area = bands.reduce(CGFloat.zero) { $0 + $1.width * $1.height }
+    return area < frame.width * frame.height * 0.6 ? bands : nil
+}
+
+func windowBox(_ b: OcrBoxPayload, crop: CGRect, size: CGSize) -> OcrBoxPayload {
+    // runVisionOCR already converted to a top-left origin.
+    OcrBoxPayload(text: b.text,
+        x: Float((crop.minX + CGFloat(b.x)*crop.width)/size.width),
+        y: Float((crop.minY + CGFloat(b.y)*crop.height)/size.height),
+        w: b.w * Float(crop.width/size.width), h: b.h * Float(crop.height/size.height),
+        confidence: b.confidence)
+}
+
+func regionOCR(_ image: CGImage, covered: [CGRect], fast: Bool) -> [OcrBoxPayload]? {
+    guard let bands = uncoveredRegions(image, covered: covered) else { return nil }
+    let size = CGSize(width: image.width, height: image.height)
+    var found = [OcrBoxPayload]()
+    for band in bands {
+        guard let crop = image.cropping(to: band) else { return nil }
+        let boxes = runVisionOCR(image: crop, useFastMode: fast)
+        guard !boxes.isEmpty else { return nil }
+        for b in boxes {
+            // A glyph touching an internal crop edge may be truncated.
+            if (band.minX > 0 && CGFloat(b.x)*band.width < 2) ||
+               (band.minY > 0 && CGFloat(b.y)*band.height < 2) ||
+               (band.maxX < size.width && CGFloat(1-b.x-b.w)*band.width < 2) ||
+               (band.maxY < size.height && CGFloat(1-b.y-b.h)*band.height < 2) { return nil }
+            found.append(windowBox(b, crop: band, size: size))
+        }
+    }
+    return found
+}
+
 // MARK: - C ABI Exports for Rust FFI
 
 @_cdecl("capy_macos_free_string")
@@ -962,6 +1152,9 @@ public func capy_macos_capture_and_ocr(
     _ highMotionRatio: Double,
     _ isFullscreen: Bool,
     _ useFastOcr: Bool,
+    _ hasVisibleText: Bool,
+    _ rects: UnsafePointer<Float>?,
+    _ rectCount: Int,
     _ winX: Double,
     _ winY: Double,
     _ winW: Double,
@@ -987,7 +1180,7 @@ public func capy_macos_capture_and_ocr(
             ? CGRect(x: winX, y: winY, width: winW, height: winH)
             : nil
 
-        let capturedImg = timed(1) { captureScreenCGImage(activeWindowRect: activeRect) }
+        let capturedImg = timed(1) { captureScreenCGImage(activeWindowRect: activeRect, allowMenuCrop: !hasVisibleText) }
         guard let image = capturedImg else {
             let resp = CaptureFrameResponse(
                 status: "scope_unavailable",
@@ -1048,9 +1241,23 @@ public func capy_macos_capture_and_ocr(
         }
 
         curSig.withUnsafeBufferPointer { sink(signature,$0.baseAddress!, $0.count) }
-        let boxes = timed(3) { runVisionOCR(image: image, useFastMode: useFastOcr, luma: curSig) }
+        var regional = false
+        let boxes = timed(3) { () -> [OcrBoxPayload] in
+            if snapshot == nil, hasVisibleText, activeBundle == "com.apple.TextEdit",
+               let rects, (1...64).contains(rectCount) {
+                let covered = (0..<rectCount).map { i in
+                    CGRect(x: CGFloat(rects[4*i]), y: CGFloat(rects[4*i+1]),
+                           width: CGFloat(rects[4*i+2]), height: CGFloat(rects[4*i+3]))
+                }
+                if let partial = regionOCR(image, covered: covered, fast: useFastOcr) {
+                    regional = true
+                    return partial
+                }
+            }
+            return runVisionOCR(image: image, useFastMode: useFastOcr, luma: curSig)
+        }
 
-        if let output = snapshot, !boxes.isEmpty {
+        if let output = snapshot, hasVisibleText || !boxes.isEmpty {
             let start = DispatchTime.now().uptimeNanoseconds
             defer { stageTimes[4] = (DispatchTime.now().uptimeNanoseconds - start) / 1000 }
             let target = downscaleCGImageIfNeeded(image, maxWidth: 1600)
@@ -1061,7 +1268,7 @@ public func capy_macos_capture_and_ocr(
         }
 
         let resp = CaptureFrameResponse(
-            status: "ok",
+            status: regional ? "ok_regions" : "ok",
             diff_ratio: diffRatio,
             width: imgW,
             height: imgH,
