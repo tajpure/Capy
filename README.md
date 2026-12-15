@@ -4,7 +4,7 @@
 
 <h1 align="center">Capy</h1>
 
-<p align="center"><strong>Your memory. Any AI.</strong></p>
+<p align="center"><strong>Sync the context you see to your AI.</strong></p>
 <p align="center">
   <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="GitHub Releases" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 or later" />
@@ -15,15 +15,45 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-**Hand off what you just saw straight to your coding agent.** Capy saves **visible** foreground work locally on your Mac so connected assistants like Codex, Claude Code, and Cursor can pull recent cross-window context on demand—without copy-pasting or re-explaining.
+**Switch to your AI assistant and ask, “What was the main point of the article I just read?”** Capy saves **visible text** from allowed foreground windows locally on your Mac. Connected assistants like Codex, Claude Code, and Cursor can look it up on demand, so you can skip the copy-paste and the recap.
 
-- Agree on a design in ChatGPT, then switch to Codex and say “implement the permissions plan we just settled on.”
-- Confirm a requirement in Slack or Linear and let Claude Code continue in the repo.
-- Compare a fresh browser 413 error against the failing test output you just saw in Terminal.
+![Codex uses Capy to retrieve a sample article and compare three groups of seedlings. Those given 9 hours of light per day grew the most, gaining 5 cm in one week.](./assets/demo-article-en.gif)
 
-Capy only reads visible foreground text it captured and saved—it does not scrape off-screen scrollback or unopened attachments. When several tasks could match, the assistant asks you to choose. For ChatGPT in a browser, Capy needs a recognizable page URL.
+Capy only shares **saved records** with assistants. It can’t stream your screen, fill in passages it never captured, or read unopened attachments. Capy needs a recognizable page URL to identify ChatGPT conversations in a browser. When several tasks could match, the assistant asks you to choose.
 
-![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
+## Use cases
+
+| What you saw | What to ask your assistant |
+| --- | --- |
+| A research article in your browser | In the article I just read, how many hours of light per day made the plants grow fastest? |
+| A team update in Slack | When is the monthly report due according to yesterday’s Slack thread? Draft a one-line reminder for the team. |
+| A permissions decision in ChatGPT | Implement the permissions plan we just agreed on in ChatGPT. |
+| An interrupted Claude Code session | Pick up where Claude Code left off. Check the current code and test results first to see what’s left. |
+| A browser error and a failing test in Terminal | Check the test output I just saw in Terminal. Why did the browser get a 413 for an upload of exactly 5 MB? |
+| Shipping rules confirmed in Slack and Linear | Apply the shipping rules we just agreed on. Test an order right at the free shipping threshold. |
+
+The animations use sample data. Expand a scenario to see what the assistant retrieves and how it uses the result.
+
+<details>
+<summary><strong>Draft a reminder</strong> · When is the monthly report due?</summary>
+
+![Codex looks up yesterday’s Slack thread with Capy, finds the Thursday 4 PM deadline and drafts a reminder for the team.](./assets/demo-report-en.gif)
+
+</details>
+
+<details>
+<summary><strong>From ChatGPT to Codex</strong> · Should approving one client give every client access?</summary>
+
+![Codex retrieves the final ChatGPT decision, changes the permission check to use the client ID and verifies that approving A leaves B blocked.](./assets/demo-permissions-en.gif)
+
+</details>
+
+<details>
+<summary><strong>Resume an interrupted Claude Code session</strong> · Why does page 2 repeat page 1?</summary>
+
+![Codex uses Capy to find Claude Code’s notes and a failing test in Terminal. It checks the code, fixes pagination and verifies offsets of 0 and 10.](./assets/demo-handoff-en.gif)
+
+</details>
 
 <details>
 <summary><strong>Debug with Codex</strong> · Why did a 5 MB upload fail?</summary>
@@ -31,6 +61,13 @@ Capy only reads visible foreground text it captured and saved—it does not scra
 The browser returned 413, but the test in Terminal expected 200. Codex uses Capy to retrieve both clues and finds that the size check rejects files exactly at the limit. After the fix, a 5 MB upload succeeds and a 6 MB upload still fails.
 
 ![Codex compares the browser error with the failed test, changes the upload limit check from less than to less than or equal to, and tests both file sizes](./assets/demo-debug-codex-en.gif)
+
+</details>
+
+<details>
+<summary><strong>Update shipping rules with Claude Code</strong> · Does an order of exactly $50 ship for free?</summary>
+
+![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
 
 </details>
 
@@ -138,28 +175,35 @@ Capy queries saved records only. Full mode supports screenshot replay, Balanced 
 
 ### Call Capy from your AI assistant
 
-In an authorized client such as Claude Code, Codex or Cursor, ask your assistant to use Capy to find a recent chat, web page or terminal output without copying and pasting.
+You just read the [Shuttle playback guide](./assets/demo-shuttle-guide-en.png). By the time you switch to a new Codex chat, you’ve forgotten how to step through frames.
 
-> Use Capy to find the Shuttle guide I saw in Google Chrome. What are the playback keys?
+> What were those shortcuts I just saw?
 
-This screenshot shows a real Codex CLI session using Capy to retrieve the Shuttle guide from an imported sample record and list the playback shortcuts.
+**You didn’t even type “Shuttle.”** Codex retrieved the guide through Capy and listed all three shortcuts, saving you a trip back to find the page and copy the text.
 
-![Codex CLI calls capy.read_session and lists the shortcuts for playback, stepping through frames and switching sessions](./assets/demo-codex-result-en.png)
+![Actual Codex CLI session showing the short question, the capy.resume_context call, and the Shuttle shortcuts for playback, stepping through frames, and switching sessions.](./assets/demo-codex-result-en.png)
 
 <details>
-<summary>View the Capy MCP configuration in Codex CLI</summary>
+<summary>See the imported sample guide and test setup</summary>
 
-![Codex CLI showing the Capy MCP configuration and a prompt to find the Shuttle guide in Chrome](./assets/demo-ai-assistant.png)
+![Sample Shuttle guide showing the shortcuts for playback, stepping through frames, and switching sessions](./assets/demo-shuttle-guide-en.png)
+
+For this test, we imported the guide text as a single sample record into an isolated Capy database. Codex CLI had the Capy MCP server connected and the [Agent Skill](./skills/capy/SKILL.md) installed. The question above was the only input in the new chat.
+
+Run `codex mcp get capy` to check your connection settings.
 
 </details>
 
-**Optional Agent Skill** ([skills/capy/SKILL.md](./skills/capy/SKILL.md)): install it so your agent proactively recalls cross-window context, uses two-stage lookup, and verifies OCR evidence against local files:
+<details>
+<summary>Install the optional Agent Skill</summary>
 
 ```sh
 npx skills add tajpure/capy
 ```
 
 You can also copy [skills/capy/SKILL.md](./skills/capy/SKILL.md) into your client’s skills folder manually, or paste its rules into `CLAUDE.md` / `AGENTS.md`.
+
+</details>
 
 ### Interactive Home (`capy`)
 

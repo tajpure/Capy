@@ -4,7 +4,7 @@
 
 <h1 align="center">Capy</h1>
 
-<p align="center"><strong>Your memory. Any AI.</strong></p>
+<p align="center"><strong>Sync the context you see to your AI.</strong></p>
 <p align="center">
   <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="下载 GitHub 发布版本" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 及以上" />
@@ -15,15 +15,45 @@
   <a href="./README.md">English</a>
 </p>
 
-**把刚看过的需求与报错，直接交给编程助手接着干。** Capy 在 Mac 本地保存前台窗口里**当前可见**的工作内容，让已接入的 Codex、Claude Code、Cursor 等助手按需找回刚切过的上下文，省去反复复制粘贴与重述背景的时间。
+**切到 AI 助手，直接问「刚才那篇文章讲了什么？」** Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许采集的内容。接入的 Codex、Claude Code、Cursor 等助手可以按需查询，你不用再复制粘贴或重述背景。
 
-- 在 ChatGPT 里敲定方案，切到 Codex 直接说「按刚才 ChatGPT 确定的权限隔离方案改」。
-- 在微信、飞书确认需求，让 Claude Code 接着改代码并跑测试。
-- 浏览器刚报 413，让助手对照刚才终端里的测试输出排查原因。
+![Codex 通过 Capy 找回浏览器里读过的示例文章，对比三组幼苗的生长数据，发现每天光照 9 小时的一组长得最快，一周长高 5 厘米。](./assets/demo-article.gif)
 
-Capy 只读取已采集并保存的前台可见文字，不是全量后台抓包工具（滚出屏幕的长内容或未展开附件不会被自动补全）。遇到多个可能的任务时，助手会先请你确认。使用浏览器里的 ChatGPT 时，Capy 需要能识别页面网址。
+Capy 只向助手提供**已保存的记录**，不会实时共享屏幕，也无法补全未采集的段落或未打开的附件。识别网页版 ChatGPT 对话需要可辨认的页面网址。若有多个可能的任务，助手会先请你确认。
 
-![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
+## 使用场景
+
+| 你看过的内容 | 切到助手后可以这样问 |
+| --- | --- |
+| 浏览器里的一篇研究报道 | 刚才那篇文章里，每天光照几小时，植物长得最快？ |
+| 飞书群里的月报通知 | 昨天飞书里说月报最晚什么时候交？帮我写一句话提醒大家。 |
+| ChatGPT 里敲定的权限方案 | 按刚才在 ChatGPT 里敲定的权限隔离方案改代码。 |
+| Claude Code 中断前的排查记录 | 接着 Claude Code 刚才的工作做，先核对当前代码和测试结果。 |
+| 浏览器报错和终端测试输出 | 对照刚才终端里的测试结果，看看为什么上传刚好 5 MB 的图片会报 413。 |
+| 微信和飞书里确认的运费规则 | 按刚才群里定的规则改运费逻辑，测一下刚好达到包邮门槛的订单。 |
+
+动图使用示例数据。展开下方场景，可以看到助手找回了哪些记录、如何使用这些信息。
+
+<details>
+<summary><strong>起草群提醒</strong> · 昨天飞书里说月报最晚什么时候交？</summary>
+
+![Codex 通过 Capy 查到昨天飞书群里确认的截止时间是周四下午 4 点，并起草了一条月报提醒。](./assets/demo-report.gif)
+
+</details>
+
+<details>
+<summary><strong>从 ChatGPT 到 Codex</strong> · 授权一个客户端，其他客户端也能访问吗？</summary>
+
+![Codex 找回 ChatGPT 里最终敲定的独立授权方案，改为按客户端 ID 检查权限，验证授权 A 后 B 仍无权访问。](./assets/demo-permissions.gif)
+
+</details>
+
+<details>
+<summary><strong>接着 Claude Code 的工作做</strong> · 为什么第 2 页重复显示第 1 页的数据？</summary>
+
+![Codex 通过 Capy 找回 Claude Code 的排查记录和终端里的失败测试，核对代码后修复分页逻辑，验证前两页的偏移量分别为 0 和 10。](./assets/demo-handoff.gif)
+
+</details>
 
 <details>
 <summary><strong>Codex 排错演示</strong> · 为什么刚好 5 MB 的图片传不上去？</summary>
@@ -31,6 +61,13 @@ Capy 只读取已采集并保存的前台可见文字，不是全量后台抓包
 在这个例子里，浏览器报了 413，终端测试预期返回 200。Codex 通过 Capy 找回这两条线索，发现代码把刚好 5 MB 的文件也拦住了。修复后再跑测试，5 MB 上传成功，6 MB 仍被拒绝。
 
 ![Codex 对照浏览器报错和终端测试，将上传大小判断从小于改为小于等于，再测试 5 MB 和 6 MB 的文件](./assets/demo-debug-codex.gif)
+
+</details>
+
+<details>
+<summary><strong>Claude Code 改运费规则</strong> · 订单刚好 99 元，包邮吗？</summary>
+
+![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
 
 </details>
 
@@ -138,28 +175,35 @@ Capy 只查询已保存的记录。Full 模式支持截图回放，Balanced 模�
 
 ### 在 AI 助手中调用
 
-在已授权的 Claude Code、Codex 或 Cursor 等客户端里，可以直接让助手通过 Capy 找回刚看过的聊天、网页或终端输出，无需复制粘贴。
+刚看完 [Shuttle 回放指南](./assets/demo-shuttle-guide.png)，切到 Codex 新对话，就忘了怎么逐帧回放。
 
-> 用 Capy 找到刚才在 Google Chrome 里看的 Shuttle 指南，列出回放快捷键。
+> 刚才那页有哪些快捷键？
 
-下图展示了 Codex CLI 实际调用 Capy 的过程。它从导入的示例记录中读取 Shuttle 指南，列出回放快捷键。
+**连「Shuttle」都没输。** Codex 通过 Capy 找回了指南，列出三组快捷键，省去了切回原窗口、找页面和复制原文的步骤。
 
-![Codex CLI 调用 capy.read_session 后列出播放、逐帧浏览和切换会话的快捷键](./assets/demo-codex-result.png)
+![Codex CLI 实测截图。提问只说了「刚才那页」，Codex 调用 capy.resume_context，找到 Shuttle 指南并列出空格、方向键和 Shift 加方向键的用法。](./assets/demo-codex-result.png)
 
 <details>
-<summary>查看 Codex CLI 中的 Capy MCP 配置</summary>
+<summary>查看实测时导入的示例指南与配置</summary>
 
-![Codex CLI 中的 Capy MCP 配置和查找 Chrome 中 Shuttle 指南的提问示例](./assets/demo-ai-assistant.png)
+![演示用的 Shuttle 回放指南，列出播放或暂停、逐帧回放和切换会话的快捷键](./assets/demo-shuttle-guide.png)
+
+实测时，独立的 Capy 数据库里只导入了上面这一条指南记录。Codex CLI 已接入 Capy MCP 并安装 [Agent Skill](./skills/capy/SKILL.md)。新对话里只输入了上面那句话。
+
+可用 `codex mcp get capy` 查看连接配置。
 
 </details>
 
-**推荐搭配 Agent Skill**（[skills/capy/SKILL.md](./skills/capy/SKILL.md)）：安装后，Agent 会在你提到跨窗口线索时主动触发 Capy、按两阶段策略检索，并在改动代码前核对本地真实文件：
+<details>
+<summary>安装 Agent Skill（可选）</summary>
 
 ```sh
 npx skills add tajpure/capy
 ```
 
 也可手动将 [skills/capy/SKILL.md](./skills/capy/SKILL.md) 放入客户端的 Skills 目录，或把规则加入 `CLAUDE.md` / `AGENTS.md`。
+
+</details>
 
 ### 交互主界面（`capy`）
 
