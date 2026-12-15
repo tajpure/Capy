@@ -1,6 +1,6 @@
 [package]
 name = "capy"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2021"
 description = "Your memory. Any AI. Local work history for AI assistants on macOS via MCP."
 license = "GPL-3.0-only"
