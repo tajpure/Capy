@@ -205,6 +205,7 @@ pub struct BurnReport {
 pub struct DbStats {
     pub total_sessions: i64,
     pub today_sessions: i64,
+    pub today_chars: i64,
     pub today_tokens: i64,
     pub active_frames: i64,
     pub db_size_bytes: u64,
@@ -820,12 +821,12 @@ impl CapyDb {
         let total_sessions: i64 =
             self.conn
                 .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))?;
-        let (today_sessions, today_tokens): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(token_estimate), 0)
+        let (today_sessions, today_tokens, today_chars): (i64, i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(token_estimate), 0), COALESCE(SUM(LENGTH(content)), 0)
              FROM sessions
              WHERE started_at >= ?1",
             params![today_start_ts],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let active_frames: i64 = self
             .conn
@@ -845,6 +846,7 @@ impl CapyDb {
         Ok(DbStats {
             total_sessions,
             today_sessions,
+            today_chars,
             today_tokens,
             active_frames,
             db_size_bytes,

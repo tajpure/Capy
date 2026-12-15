@@ -557,11 +557,10 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
     report.kv(
         "Today",
         &format!(
-            "{} sessions{}{}{} tokens",
+            "{} sessions{}{} chars",
             ui.bold(&fmt_int(stats.today_sessions)),
             ui.dot_sep(),
-            ui.bold(&fmt_int(stats.today_tokens)),
-            ""
+            ui.bold(&fmt_int(stats.today_chars)),
         ),
     );
 

@@ -867,7 +867,7 @@ fn mcp_read_session_detail_paginates_large_sessions() {
         )
         .unwrap();
 
-    // Default view caps at 64_000 chars and includes continuation hint
+    // Default view caps at 16_000 chars and includes continuation hint
     let resp_def = handle_jsonrpc_message(
         &db,
         &serde_json::json!({
@@ -881,7 +881,7 @@ fn mcp_read_session_detail_paginates_large_sessions() {
     assert_eq!(resp_def["result"]["isError"], false);
     let txt = resp_def["result"]["content"][0]["text"].as_str().unwrap();
     assert!(txt.contains("HEAD_"));
-    assert!(txt.contains("Pass offset=64000 to continue."));
+    assert!(txt.contains("Pass offset=16000 to continue."));
 
     // view=raw caps and reports structured pagination metadata
     let resp_raw = handle_jsonrpc_message(

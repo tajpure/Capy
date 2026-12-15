@@ -54,7 +54,7 @@ struct CaptureStatusChecks {
             false, false, true,
             false, false
         ])
-        precondition(items.count == 9 && items[0].submenu?.items.count == 3)
+        precondition(items.count == 9 && items[0].submenu?.items.count == 12)
         precondition(items[1].title == label("Open Shuttle", "打开 Shuttle"))
         precondition(items[1].keyEquivalent == "s" && items[1].keyEquivalentModifierMask == [.command, .option])
         precondition(items[2].title == label("Recent AI Activity", "最近 AI 读取"))
@@ -71,13 +71,14 @@ struct CaptureStatusChecks {
         let file = root.appendingPathComponent("capyd-status.json")
         let now = Date()
         func read() -> CaptureStatus { CaptureStatus.read(directory: root, now: now) }
-        func write(_ state: String, age: Int = 0, permissions: [String: Bool]? = nil) throws {
+        func write(_ state: String, age: Int = 0, permissions: [String: Bool]? = nil, overview: [String: Any]? = nil) throws {
             var snapshot: [String: Any] = [
                 "state": state, "pid": getpid(),
                 "updated_at": now.timeIntervalSince1970 - Double(age),
                 "last_saved_at": 123
             ]
             snapshot["permissions"] = permissions
+            snapshot["overview"] = overview
             let data = try JSONSerialization.data(withJSONObject: snapshot)
             try data.write(to: file, options: .atomic)
         }
@@ -110,7 +111,12 @@ struct CaptureStatusChecks {
             let status = read()
             controller.display(status, now: now)
             precondition(items[0].title == label("Running", "运行中"))
-            precondition(items[0].submenu?.items.map(\.title) == [status.title, status.savedTitle, status.aiAccessTitle])
+            let detailTitles = (items[0].submenu?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title)
+            precondition(detailTitles == [
+                status.title, status.savedTitle, status.aiAccessTitle,
+                status.captureModeTitle, status.permissionsTitle, status.aiClientsTitle,
+                status.todayTitle, status.scheduleTitle, status.resourcesTitle, status.storageTitle,
+            ])
             precondition(items[5].isEnabled && items[6].isEnabled && items[7].isEnabled && items[8].isEnabled)
             precondition(status.kind == .sleeping && status.title.hasPrefix(sleepPrefix))
             precondition(sleepTitles.insert(status.title).inserted, "Each sleep reason should be distinct")
@@ -137,6 +143,38 @@ struct CaptureStatusChecks {
         precondition(recentItems[1].title.contains("Codex") && recentItems[1].title.contains("#42"))
         try FileManager.default.removeItem(at: pauseFile)
         try FileManager.default.removeItem(at: auditFile)
+        // Check capy status overview & MCP verification status rendering.
+        let mcpStatusFile = root.appendingPathComponent("capy.mcp-status.json")
+        let mcpJson = #"{"last_connected_at":1700000000,"last_verified_client":"Codex","last_verified_tool":"read_session"}"#
+        try mcpJson.write(to: mcpStatusFile, atomically: true, encoding: .utf8)
+        try write("recording", overview: [
+            "capture_mode": "Full",
+            "schedule_enabled": true,
+            "schedule_weekdays_only": true,
+            "schedule_start": "09:00",
+            "schedule_end": "18:00",
+            "today_sessions": 12,
+            "today_chars": 8500,
+            "today_tokens": 3400,
+            "total_sessions": 50,
+            "db_total_bytes": 1_048_576,
+            "visual_cache_bytes": 2_097_152,
+            "total_storage_bytes": 3_145_728,
+            "phys_footprint_bytes": 9_437_184,
+            "rss_bytes": 9_437_184,
+            "cpu_percent_avg": 0.15,
+            "uptime_secs": 3600,
+        ])
+        let richStatus = read()
+        controller.display(richStatus, now: now)
+        precondition(richStatus.captureModeTitle.contains("Full"))
+        precondition(richStatus.permissionsTitle.contains("✓"))
+        precondition(richStatus.aiClientsTitle.contains("Codex") && richStatus.aiClientsTitle.contains("read_session"))
+        precondition(richStatus.todayTitle.contains("12") && richStatus.todayTitle.contains("8,500"))
+        precondition(richStatus.scheduleTitle.contains("09:00–18:00"))
+        precondition(richStatus.resourcesTitle.contains("9.0 MiB") && richStatus.resourcesTitle.contains("0.15% CPU"))
+        precondition(richStatus.storageTitle.contains("3.0 MiB") && richStatus.storageTitle.contains("1.0 MiB") && richStatus.storageTitle.contains("2.0 MiB"))
+        try FileManager.default.removeItem(at: mcpStatusFile)
         for state in ["save_failed", "capture_failed"] {
             try write(state)
             controller.display(read())

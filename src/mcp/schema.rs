@@ -128,7 +128,7 @@ pub(super) fn build_tools_list() -> Value {
                             "type": "integer",
                             "minimum": 1000,
                             "maximum": 128000,
-                            "description": "Optional maximum characters to return for a single session (default: 64000, max: 128000)."
+                            "description": "Optional maximum characters to return for a single session (default: 16000, max: 128000)."
                         },
                         "max_chars_per_session": {
                             "type": "integer",

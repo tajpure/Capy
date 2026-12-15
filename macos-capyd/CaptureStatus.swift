@@ -39,6 +39,31 @@ struct CaptureStatus: Equatable {
         }
     }
 
+    struct Overview: Equatable, Decodable {
+        let capture_mode: String
+        let schedule_enabled: Bool
+        let schedule_weekdays_only: Bool
+        let schedule_start: String
+        let schedule_end: String
+        let today_sessions: Int64
+        let today_chars: Int64?
+        let today_tokens: Int64
+        let total_sessions: Int64
+        let db_total_bytes: UInt64
+        let visual_cache_bytes: UInt64
+        let total_storage_bytes: UInt64
+        let phys_footprint_bytes: UInt64?
+        let rss_bytes: UInt64?
+        let cpu_percent_avg: Double?
+        let uptime_secs: UInt64?
+    }
+
+    struct McpStatus: Equatable, Decodable {
+        let last_connected_at: Int64?
+        let last_verified_client: String?
+        let last_verified_tool: String?
+    }
+
     let kind: Kind
     let title: String
     let savedAt: Date?
@@ -46,6 +71,8 @@ struct CaptureStatus: Equatable {
     let missingPermission: MissingPermission?
     let aiAccessPaused: Bool
     let recentActivity: [AuditSummary]
+    let overview: Overview?
+    let mcpStatus: McpStatus?
 
     enum MissingPermission {
         case screen, accessibility, both, unknown
@@ -102,6 +129,127 @@ struct CaptureStatus: Equatable {
         aiAccessPaused
             ? Self.label("AI Queries: Paused", "AI 查询：已暂停")
             : Self.label("AI Queries: Allowed", "AI 查询：允许")
+    }
+
+    var captureModeTitle: String {
+        guard let mode = overview?.capture_mode, !mode.isEmpty else {
+            return Self.label("Mode: —", "采集模式：—")
+        }
+        return Self.label("Mode: \(mode)", "采集模式：\(mode)")
+    }
+
+    var permissionsTitle: String {
+        let screenOk: Bool
+        let axOk: Bool
+        if let missing = missingPermission {
+            switch missing {
+            case .screen: (screenOk, axOk) = (false, true)
+            case .accessibility: (screenOk, axOk) = (true, false)
+            case .both, .unknown: (screenOk, axOk) = (false, false)
+            }
+        } else if kind == .running || kind == .sleeping {
+            (screenOk, axOk) = (true, true)
+        } else {
+            return Self.label("Permissions: —", "权限：—")
+        }
+        let sMark = screenOk ? "✓" : "!"
+        let aMark = axOk ? "✓" : "!"
+        return Self.label(
+            "Permissions: Screen \(sMark) · Accessibility \(aMark)",
+            "权限：屏幕录制 \(sMark) · 辅助功能 \(aMark)"
+        )
+    }
+
+    var aiClientsTitle: String {
+        if let client = mcpStatus?.last_verified_client, !client.isEmpty {
+            let tool = (mcpStatus?.last_verified_tool).flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
+            return Self.label("AI Clients: Verified (\(client)\(tool))", "AI 客户端：已验证（\(client)\(tool)）")
+        }
+        if mcpStatus?.last_connected_at != nil {
+            return Self.label("AI Clients: Connected · awaiting query", "AI 客户端：已连接 · 等待首次查询")
+        }
+        return Self.label("AI Clients: Not verified yet", "AI 客户端：尚未验证")
+    }
+
+    var todayTitle: String {
+        guard let ov = overview else {
+            return Self.label("Today: —", "今日：—")
+        }
+        let s = Self.formatInt(ov.today_sessions)
+        if let chars = ov.today_chars {
+            let c = Self.formatInt(chars)
+            return Self.label("Today: \(s) sessions · \(c) chars", "今日：\(s) 条会话 · \(c) 字")
+        }
+        return Self.label("Today: \(s) sessions", "今日：\(s) 条会话")
+    }
+
+    var scheduleTitle: String {
+        guard let ov = overview else {
+            return Self.label("Schedule: —", "采集时段：—")
+        }
+        if ov.schedule_enabled {
+            let days = ov.schedule_weekdays_only
+                ? Self.label("Mon–Fri", "周一至周五")
+                : Self.label("Daily", "每天")
+            return Self.label(
+                "Schedule: \(days) \(ov.schedule_start)–\(ov.schedule_end)",
+                "采集时段：\(days) \(ov.schedule_start)–\(ov.schedule_end)"
+            )
+        }
+        return Self.label("Schedule: 24/7", "采集时段：全天（24/7）")
+    }
+
+    var resourcesTitle: String {
+        guard hasOwner else {
+            return Self.label("Resources: Idle (0% CPU · 0 B RAM)", "资源：未运行（0% CPU · 0 B 内存）")
+        }
+        guard let ov = overview else {
+            return Self.label("Resources: —", "资源：—")
+        }
+        var parts: [String] = []
+        if let mem = ov.phys_footprint_bytes ?? ov.rss_bytes {
+            parts.append("\(Self.formatBytes(mem)) \(Self.label("RAM", "内存"))")
+        }
+        if let cpu = ov.cpu_percent_avg {
+            parts.append(String(format: "%.2f%% CPU", cpu))
+        }
+        if parts.isEmpty {
+            return Self.label("Resources: —", "资源：—")
+        }
+        return Self.label("Resources: ", "资源：") + parts.joined(separator: " · ")
+    }
+
+    var storageTitle: String {
+        guard let ov = overview else {
+            return Self.label("Storage: —", "存储：—")
+        }
+        let total = Self.formatBytes(ov.total_storage_bytes)
+        let db = Self.formatBytes(ov.db_total_bytes)
+        let visual = Self.formatBytes(ov.visual_cache_bytes)
+        return Self.label(
+            "Storage: \(total) (DB \(db) · Visual \(visual))",
+            "存储：\(total)（索引 \(db) · 截图 \(visual)）"
+        )
+    }
+
+    static func formatBytes(_ bytes: UInt64) -> String {
+        let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+        var value = Double(bytes)
+        var idx = 0
+        while value >= 1024.0 && idx < units.count - 1 {
+            value /= 1024.0
+            idx += 1
+        }
+        if idx == 0 { return "\(bytes) B" }
+        return String(format: value >= 100 ? "%.0f %@" : "%.1f %@", value, units[idx])
+    }
+
+    static func formatInt(_ n: Int64) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSeparator = ","
+        return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 
     private struct AuditLine: Decodable {
@@ -171,6 +319,13 @@ struct CaptureStatus: Equatable {
         }
         let updated_at: TimeInterval
         let last_saved_at: TimeInterval?
+        let overview: Overview?
+    }
+
+    private static func readMcpStatus(_ directory: URL) -> McpStatus? {
+        let url = directory.appendingPathComponent("capy.mcp-status.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(McpStatus.self, from: data)
     }
 
     private static func owner(_ directory: URL) -> Int32? {
@@ -191,13 +346,15 @@ struct CaptureStatus: Equatable {
         let pid = owner(directory)
         let aiPaused = isAiAccessPaused(directory)
         let recent = readRecentAudit(directory)
+        let mcp = readMcpStatus(directory)
         let url = directory.appendingPathComponent("capyd-status.json")
         let snapshot = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         func status(_ kind: Kind, _ title: String, missingPermission: MissingPermission? = nil) -> CaptureStatus {
             let saved = snapshot?.last_saved_at.map { Date(timeIntervalSince1970: $0) }
             return CaptureStatus(kind: kind, title: title, savedAt: saved, hasOwner: pid != nil,
                                  missingPermission: missingPermission,
-                                 aiAccessPaused: aiPaused, recentActivity: recent)
+                                 aiAccessPaused: aiPaused, recentActivity: recent,
+                                 overview: snapshot?.overview, mcpStatus: mcp)
         }
         guard let s = snapshot, pid == nil || pid == s.pid else {
             // Older capyd releases hold the same PID lock but have no heartbeat.

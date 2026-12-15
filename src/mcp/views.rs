@@ -21,33 +21,46 @@ fn structured(data: Value) -> ToolOutput {
     output
 }
 
+fn insert_opt_str(obj: &mut serde_json::Map<String, Value>, key: &str, val: Option<String>) {
+    if let Some(v) = val.filter(|s| !s.is_empty()) {
+        obj.insert(key.to_string(), json!(v));
+    }
+}
+
 pub(super) fn day(db: &CapyDb, date: &str) -> Result<ToolOutput, String> {
     let overview = db.timeline(date, false).map_err(|e| e.to_string())?;
     let sessions: Vec<_> = overview
         .items
         .iter()
         .map(|item| {
-            json!({
-                "session_id": item.session_ids[0],
-                "app_name": item.app_name,
-                "source_type": item.source_type,
-                "window_title": redact_opt(item.window_title.as_deref()),
-                "started_at": item.start_ts,
-                "ended_at": item.end_ts,
-                "start_local": item.start_local,
-                "end_local": item.end_local,
-                "context_anchor": item.context_anchor,
-                "url": redact_opt(item.url.as_deref()),
-            })
+            let mut obj = serde_json::Map::new();
+            obj.insert("session_id".into(), json!(item.session_ids[0]));
+            obj.insert("app_name".into(), json!(item.app_name));
+            obj.insert("source_type".into(), json!(item.source_type));
+            insert_opt_str(
+                &mut obj,
+                "window_title",
+                redact_opt(item.window_title.as_deref()),
+            );
+            obj.insert("started_at".into(), json!(item.start_ts));
+            obj.insert("ended_at".into(), json!(item.end_ts));
+            obj.insert("start_local".into(), json!(item.start_local));
+            obj.insert("end_local".into(), json!(item.end_local));
+            insert_opt_str(&mut obj, "context_anchor", item.context_anchor.clone());
+            insert_opt_str(&mut obj, "url", redact_opt(item.url.as_deref()));
+            Value::Object(obj)
         })
         .collect();
     let (capture_status, last_captured_at) = capture_health(db);
-    let mut output = structured(json!({
+    let mut payload = json!({
         "view": "timeline", "scope": "day", "date": overview.date,
         "total_sessions": overview.total_sessions, "sessions": sessions,
         "history_access": "allowed", "capture_status": capture_status,
-        "last_captured_at": last_captured_at.map(fmt_ts),
-    }));
+    });
+    if let Some(ts) = last_captured_at {
+        payload["last_captured_at"] = json!(fmt_ts(ts));
+    }
+    let mut output = structured(payload);
     for item in &overview.items {
         output
             .receipt
@@ -71,24 +84,34 @@ pub(super) fn detail(
     }
     let session = &detail.session;
     let (capture_status, last_captured_at) = capture_health(db);
-    let mut data = json!({
-        "view": view,
-        "session_id": session.id,
-        "source_type": session.source_type,
-        "app_name": session.app_name,
-        "app_bundle_id": session.app_bundle_id,
-        "window_title": redact_opt(session.window_title.as_deref()),
-        "url": redact_opt(session.url.as_deref()),
-        "context_anchor": session.context_anchor,
-        "started_at": session.started_at,
-        "ended_at": session.ended_at,
-        "start_local": fmt_ts(session.started_at),
-        "end_local": fmt_ts(session.ended_at),
-        "shuttle_url": format!("capy://session/{}", session.id),
-        "frame_count": detail.frames.len(),
-        "history_access": "allowed", "capture_status": capture_status,
-        "last_captured_at": last_captured_at.map(fmt_ts),
-    });
+    let mut obj = serde_json::Map::new();
+    if let Some(v) = view {
+        obj.insert("view".into(), json!(v));
+    }
+    obj.insert("session_id".into(), json!(session.id));
+    obj.insert("source_type".into(), json!(session.source_type));
+    obj.insert("app_name".into(), json!(session.app_name));
+    obj.insert("app_bundle_id".into(), json!(session.app_bundle_id));
+    insert_opt_str(
+        &mut obj,
+        "window_title",
+        redact_opt(session.window_title.as_deref()),
+    );
+    insert_opt_str(&mut obj, "url", redact_opt(session.url.as_deref()));
+    insert_opt_str(&mut obj, "context_anchor", session.context_anchor.clone());
+    obj.insert("started_at".into(), json!(session.started_at));
+    obj.insert("ended_at".into(), json!(session.ended_at));
+    obj.insert("start_local".into(), json!(fmt_ts(session.started_at)));
+    obj.insert("end_local".into(), json!(fmt_ts(session.ended_at)));
+    obj.insert(
+        "shuttle_url".into(),
+        json!(format!("capy://session/{}", session.id)),
+    );
+    obj.insert("frame_count".into(), json!(detail.frames.len()));
+    obj.insert("history_access".into(), json!("allowed"));
+    obj.insert("capture_status".into(), json!(capture_status));
+    insert_opt_str(&mut obj, "last_captured_at", last_captured_at.map(fmt_ts));
+    let mut data = Value::Object(obj);
     let mut images = detail.frames.as_slice();
     match view {
         Some("timeline") => {

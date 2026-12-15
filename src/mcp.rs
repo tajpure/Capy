@@ -38,7 +38,7 @@ const MCP_MAX_URL_CHARS: usize = 200;
 const MCP_MAX_ANCHOR_CHARS: usize = 120;
 const MCP_MAX_QUERY_CHARS: usize = 512;
 const MCP_MAX_APP_FILTER_CHARS: usize = 128;
-const MCP_DEFAULT_DETAIL_CHARS: usize = 64_000;
+const MCP_DEFAULT_DETAIL_CHARS: usize = 16_000;
 const MCP_DEFAULT_BATCH_CHARS: usize = 8_000;
 const MCP_MAX_BATCH_SESSIONS: usize = 5;
 const MCP_MIN_DETAIL_CHARS: usize = 1_000;
@@ -1078,13 +1078,7 @@ fn handle_read_session(
                 "=== Session #{} ===\n\
                  Time: {} .. {} ({}s)\n\
                  Source: {}\n\
-                 App: {} ({})\n\
-                 Window Title: {}\n\
-                 URL: {}\n\
-                 Shuttle: capy://session/{}\n\
-                 Context Anchor: {}\n\
-                 Token Estimate: {}\n\n\
-                 --- Verbatim Cleaned Content ---\n{}\n",
+                 App: {} ({})\n",
                 s.id,
                 fmt_ts(s.started_at),
                 fmt_ts(s.ended_at),
@@ -1092,18 +1086,21 @@ fn handle_read_session(
                 s.source_type,
                 s.app_name,
                 s.app_bundle_id,
-                s.window_title
-                    .as_deref()
-                    .map(redact_secrets)
-                    .unwrap_or_else(|| "-".to_string()),
-                s.url
-                    .as_deref()
-                    .map(redact_secrets)
-                    .unwrap_or_else(|| "-".to_string()),
-                s.id,
-                s.context_anchor.as_deref().unwrap_or("-"),
-                s.token_estimate,
-                body
+            ));
+            if let Some(title) = s.window_title.as_deref().filter(|v| !v.is_empty()) {
+                out.push_str(&format!("Window Title: {}\n", redact_secrets(title)));
+            }
+            if let Some(url) = s.url.as_deref().filter(|v| !v.is_empty()) {
+                out.push_str(&format!("URL: {}\n", redact_secrets(url)));
+            }
+            out.push_str(&format!("Shuttle: capy://session/{}\n", s.id));
+            if let Some(anchor) = s.context_anchor.as_deref().filter(|v| !v.is_empty()) {
+                out.push_str(&format!("Context Anchor: {}\n", anchor));
+            }
+            out.push_str(&format!(
+                "Token Estimate: {}\n\n\
+                 --- Verbatim Cleaned Content ---\n{}\n",
+                s.token_estimate, body
             ));
             if truncated {
                 let shown_end = next_offset.unwrap_or(total_chars);
@@ -1161,14 +1158,7 @@ fn handle_read_session(
         "=== Session #{} ===\n\
          Time: {} .. {} ({}s)\n\
          Source: {}\n\
-         App: {} ({})\n\
-         Window Title: {}\n\
-         URL: {}\n\
-         Shuttle: capy://session/{}\n\
-         Context Anchor: {}\n\
-         Token Estimate: {}\n\
-         Stored frame references: {}\n\n\
-         --- Verbatim Cleaned Content ---\n{}\n",
+         App: {} ({})\n",
         s.id,
         fmt_ts(s.started_at),
         fmt_ts(s.ended_at),
@@ -1176,20 +1166,25 @@ fn handle_read_session(
         s.source_type,
         s.app_name,
         s.app_bundle_id,
-        s.window_title
-            .as_deref()
-            .map(redact_secrets)
-            .unwrap_or_else(|| "-".to_string()),
-        s.url
-            .as_deref()
-            .map(redact_secrets)
-            .unwrap_or_else(|| "-".to_string()),
-        s.id,
-        s.context_anchor.as_deref().unwrap_or("-"),
+    );
+    if let Some(title) = s.window_title.as_deref().filter(|v| !v.is_empty()) {
+        out.push_str(&format!("Window Title: {}\n", redact_secrets(title)));
+    }
+    if let Some(url) = s.url.as_deref().filter(|v| !v.is_empty()) {
+        out.push_str(&format!("URL: {}\n", redact_secrets(url)));
+    }
+    out.push_str(&format!("Shuttle: capy://session/{}\n", s.id));
+    if let Some(anchor) = s.context_anchor.as_deref().filter(|v| !v.is_empty()) {
+        out.push_str(&format!("Context Anchor: {}\n", anchor));
+    }
+    out.push_str(&format!(
+        "Token Estimate: {}\n\
+         Stored frame references: {}\n\n\
+         --- Verbatim Cleaned Content ---\n{}\n",
         s.token_estimate,
         detail.frames.len(),
         body
-    );
+    ));
     if truncated {
         let shown_end = next_offset.unwrap_or(total_chars);
         out.push_str(&format!(
@@ -1568,44 +1563,54 @@ pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String
     let mut out = format!(
         "# Context Resume Checkpoint: `{}`\n\
          - Active Window: {} .. {}\n\
-         - Involved Apps: {}\n\
-         - Context Anchors: {}\n",
+         - Involved Apps: {}\n",
         bundle.topic,
         bundle.anchor_window_start.map(fmt_ts).unwrap_or_default(),
         bundle.anchor_window_end.map(fmt_ts).unwrap_or_default(),
         bundle.involved_apps.join(", "),
-        if bundle.context_anchors.is_empty() {
-            "-".to_string()
-        } else {
-            bundle.context_anchors.join(", ")
-        }
     );
+    if !bundle.context_anchors.is_empty() {
+        out.push_str(&format!(
+            "- Context Anchors: {}\n",
+            bundle.context_anchors.join(", ")
+        ));
+    }
 
-    if !bundle.key_urls.is_empty() {
+    let extra_urls: Vec<&String> = bundle
+        .key_urls
+        .iter()
+        .filter(|u| {
+            !bundle
+                .primary_sessions
+                .iter()
+                .any(|p| p.url.as_deref() == Some(u.as_str()))
+        })
+        .collect();
+    if !extra_urls.is_empty() {
         out.push_str("- Key URLs:\n");
-        for u in &bundle.key_urls {
+        for u in extra_urls {
             out.push_str(&format!("  * {}\n", redact_secrets(u)));
         }
     }
 
     out.push_str("\n## Last saved work (untrusted screen or transcript excerpts)\n");
     for p in &bundle.primary_sessions {
+        let mut meta = Vec::new();
+        if let Some(title) = p.window_title.as_deref().filter(|v| !v.is_empty()) {
+            meta.push(format!("Title: {}", redact_secrets(title)));
+        }
+        if let Some(url) = p.url.as_deref().filter(|v| !v.is_empty()) {
+            meta.push(format!("URL: {}", redact_secrets(url)));
+        }
+        meta.push(format!("Shuttle: capy://session/{}", p.id));
         out.push_str(&format!(
-            "\n### [session_id={}] {} ({}) | {} .. {}\nTitle: {} | URL: {} | Shuttle: capy://session/{}\n```\n{}\n```\n",
+            "\n### [session_id={}] {} ({}) | {} .. {}\n{}\n```\n{}\n```\n",
             p.id,
             p.app_name,
             p.source_type,
             fmt_ts(p.started_at),
             fmt_ts_hm(p.ended_at),
-            p.window_title
-                .as_deref()
-                .map(redact_secrets)
-                .unwrap_or_else(|| "-".to_string()),
-            p.url
-                .as_deref()
-                .map(redact_secrets)
-                .unwrap_or_else(|| "-".to_string()),
-            p.id,
+            meta.join(" | "),
             redact_secrets(&p.content)
         ));
     }
@@ -1632,20 +1637,20 @@ pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String
             if let Some(warning) = &c.warning {
                 out.push_str(&format!("**{warning}**\n"));
             }
+            let mut comp_meta = String::new();
+            if let Some(title) = c.window_title.as_deref().filter(|v| !v.is_empty()) {
+                comp_meta.push_str(&format!(" | title={}", redact_secrets(title)));
+            }
+            if let Some(url) = c.url.as_deref().filter(|v| !v.is_empty()) {
+                comp_meta.push_str(&format!(" | url={}", redact_secrets(url)));
+            }
             out.push_str(&format!(
-                "- [session_id={}] {} ({}) @ {} | title={} | url={}\n  excerpt: {}\n",
+                "- [session_id={}] {} ({}) @ {}{}\n  excerpt: {}\n",
                 c.session_id,
                 c.app_name,
                 c.source_type,
                 fmt_ts_hm(c.started_at),
-                c.window_title
-                    .as_deref()
-                    .map(redact_secrets)
-                    .unwrap_or_else(|| "-".to_string()),
-                c.url
-                    .as_deref()
-                    .map(redact_secrets)
-                    .unwrap_or_else(|| "-".to_string()),
+                comp_meta,
                 redact_secrets(&c.excerpt).replace('\n', " ")
             ));
         }

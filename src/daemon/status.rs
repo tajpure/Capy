@@ -77,6 +77,27 @@ impl State {
     }
 }
 
+/// Aggregate, non-sensitive summary matching `capy status` for the menu bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct StatusOverview {
+    pub capture_mode: String,
+    pub schedule_enabled: bool,
+    pub schedule_weekdays_only: bool,
+    pub schedule_start: String,
+    pub schedule_end: String,
+    pub today_sessions: i64,
+    pub today_chars: i64,
+    pub today_tokens: i64,
+    pub total_sessions: i64,
+    pub db_total_bytes: u64,
+    pub visual_cache_bytes: u64,
+    pub total_storage_bytes: u64,
+    pub phys_footprint_bytes: Option<u64>,
+    pub rss_bytes: Option<u64>,
+    pub cpu_percent_avg: Option<f64>,
+    pub uptime_secs: Option<u64>,
+}
+
 #[derive(Default)]
 pub(super) struct Heartbeat {
     last: Option<(State, Instant)>,
@@ -85,7 +106,13 @@ pub(super) struct Heartbeat {
 }
 
 impl Heartbeat {
-    pub fn publish(&mut self, dir: &Path, state: State, commits: u64) {
+    pub fn publish(
+        &mut self,
+        dir: &Path,
+        state: State,
+        commits: u64,
+        overview: Option<&StatusOverview>,
+    ) {
         if self.commits != commits {
             self.saved_at = Some(Local::now().timestamp());
             self.commits = commits;
@@ -111,6 +138,9 @@ impl Heartbeat {
             data["version"] = env!("CARGO_PKG_VERSION").into();
             data["updated_at"] = Local::now().timestamp().into();
             data["last_saved_at"] = self.saved_at.into();
+            if let Some(ov) = overview {
+                data["overview"] = serde_json::to_value(ov)?;
+            }
             serde_json::to_writer(&mut file, &data)?;
             fs::rename(&tmp, dir.join("capyd-status.json"))?;
             Ok(())
@@ -217,17 +247,30 @@ mod tests {
                 screen_capture,
                 accessibility: false,
             };
-            heartbeat.publish(&dir, State::PermissionDenied(Some(p)), 0);
+            heartbeat.publish(&dir, State::PermissionDenied(Some(p)), 0, None);
             let bytes = fs::read(dir.join("capyd-status.json")).unwrap();
             let snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(snapshot["state"], "permission_denied");
             assert_eq!(snapshot["permissions"], serde_json::json!(p));
         }
-        heartbeat.publish(&dir, State::Recording, 0);
+        let overview = StatusOverview {
+            capture_mode: "Full".into(),
+            today_sessions: 3,
+            today_tokens: 420,
+            total_sessions: 10,
+            db_total_bytes: 2048,
+            visual_cache_bytes: 4096,
+            total_storage_bytes: 8192,
+            ..Default::default()
+        };
+        heartbeat.publish(&dir, State::Recording, 0, Some(&overview));
         let bytes = fs::read(dir.join("capyd-status.json")).unwrap();
         let snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(snapshot["state"], "recording");
         assert!(snapshot.get("permissions").is_none());
+        assert_eq!(snapshot["overview"]["capture_mode"], "Full");
+        assert_eq!(snapshot["overview"]["today_sessions"], 3);
+        assert_eq!(snapshot["overview"]["total_storage_bytes"], 8192);
         fs::remove_file(dir.join("capyd-status.json")).unwrap();
         fs::remove_dir(dir).unwrap();
     }

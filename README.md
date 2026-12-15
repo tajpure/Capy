@@ -15,37 +15,23 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-Capy saves **visible text** from allowed foreground windows locally on your Mac. Connected assistants like Codex, Claude Code, and Cursor can look it up on demand, so you can skip the copy-paste and the recap.
+Capy saves **visible text** from allowed foreground windows locally on your Mac. Connected agents like Codex, Claude Code, and Cursor can query that history across chats, browsers, and terminals, or pick up a task from another assistant without copy-pasting.
 
 ## Use cases
 
 Expand a scenario to see what the assistant finds from a single prompt. The animations use sample data.
 
 <details open>
-<summary><strong>A browser article about plant growth</strong> · “How much daily light worked best?”</summary>
-
-![Codex uses Capy to retrieve a sample article and compare three groups of seedlings. Those given 9 hours of light per day grew the most, gaining 5 cm in one week.](./assets/demo-article-en.gif)
-
-</details>
-
-<details>
-<summary><strong>A monthly report deadline in Slack</strong> · “Draft a reminder for the report due date.”</summary>
-
-![Codex looks up yesterday’s Slack thread with Capy, finds the Thursday 4 PM deadline and drafts a reminder for the team.](./assets/demo-report-en.gif)
-
-</details>
-
-<details>
-<summary><strong>A permissions decision in ChatGPT</strong> · “Implement the plan we picked in ChatGPT.”</summary>
-
-![Codex retrieves the final ChatGPT decision, changes the permission check to use the client ID and verifies that approving A leaves B blocked.](./assets/demo-permissions-en.gif)
-
-</details>
-
-<details>
 <summary><strong>An interrupted Claude Code session</strong> · “Pick up where Claude Code left off.”</summary>
 
 ![Codex uses Capy to find Claude Code’s notes and a failing test in Terminal. It checks the code, fixes pagination and verifies offsets of 0 and 10.](./assets/demo-handoff-en.gif)
+
+</details>
+
+<details>
+<summary><strong>Shipping rules in Slack and Linear</strong> · “Apply the shipping rules from Slack and Linear.”</summary>
+
+![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
 
 </details>
 
@@ -57,9 +43,23 @@ Expand a scenario to see what the assistant finds from a single prompt. The anim
 </details>
 
 <details>
-<summary><strong>Shipping rules in Slack and Linear</strong> · “Apply the shipping rules from Slack and Linear.”</summary>
+<summary><strong>A permissions decision in ChatGPT</strong> · “Implement the plan we picked in ChatGPT.”</summary>
 
-![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
+![Codex retrieves the final ChatGPT decision, changes the permission check to use the client ID and verifies that approving A leaves B blocked.](./assets/demo-permissions-en.gif)
+
+</details>
+
+<details>
+<summary><strong>A monthly report deadline in Slack</strong> · “Draft a reminder for the report due date.”</summary>
+
+![Codex looks up yesterday’s Slack thread with Capy, finds the Thursday 4 PM deadline and drafts a reminder for the team.](./assets/demo-report-en.gif)
+
+</details>
+
+<details>
+<summary><strong>A browser article about plant growth</strong> · “How much daily light worked best?”</summary>
+
+![Codex uses Capy to retrieve a sample article and compare three groups of seedlings. Those given 9 hours of light per day grew the most, gaining 5 cm in one week.](./assets/demo-article-en.gif)
 
 </details>
 
@@ -71,6 +71,7 @@ Capy only shares **saved records** with assistants. It can’t stream your scree
 - **History is encrypted locally.** Capy sends no telemetry. Full keeps screenshots for seven days by default. Balanced saves no new screenshots and still needs Screen Recording. Text has no automatic expiry by default. Older long records may be shortened.
 - **Connected assistants can query history.** Results may include full session text. Clients may forward results to model providers. MCP screenshot sharing is off by default. Automatic recall attempts to filter unrelated chats. Authorized clients can still search or read specific saved sessions.
 - **Stay in control.** From the menu bar you can **pause/resume AI queries**, inspect **Recent AI Activity**, **clean the last 5 or 15 minutes**, or press `⌥⌘S` anytime to open Shuttle. CLI equivalents remain available: `capy privacy pause`, `capy stop`, `capy audit --details`, and `capy clean --last 15m --dry-run`.
+- **Start small.** During `capy setup`, you can pick **Balanced mode** (text only, no screenshots) and allow only two or three work apps. Run `capy uninstall --purge` later to remove the daemon, MCP links, local data, and Keychain key.
 
 ## Quick start
 
@@ -296,6 +297,10 @@ Run `capy privacy` to check the current state. **Optional actions** lists comman
   macOS occasionally requires re-toggling permissions after binary updates. Open **System Settings → Privacy & Security → Screen Recording / Accessibility**, toggle Capy off and back on, then run `capy stop && capy start`.
 - **How do I keep text only without saving screenshots?**<br>
   Run `capy mode balanced` to stop saving new screenshots, or configure screenshot retention days and `max_storage_gb` to cap media storage.
+- **Will running it in the background drain battery or wear out my SSD?**<br>
+  Capy uses grayscale change detection to skip static screens and automatically pauses capture and OCR outside working hours, while locked, or when idle (~0.02% avg CPU and ~9 MiB RSS at idle). If you want minimal disk writes, `capy mode balanced` saves encrypted text only with no screenshots (~47 MiB for 50,000 sessions); Full mode automatically expires screenshots after 7 days by default and supports a configurable `max_storage_gb` cap (see [Security and performance](./docs/security-and-performance.md)).
+- **How does Capy differ from Screenpipe or Rewind?**<br>
+  Capy is smaller and narrower in scope. It is a ~6.6 MB native macOS tool (Rust + Apple Vision) that runs locally with no cloud backend and does not record audio or video. It focuses on giving coding agents like Claude Code, Codex, and Cursor read-only MCP access to saved foreground text, with Shuttle for visual replay.
 - **Are Intel Macs supported?**<br>
   Capy currently requires an Apple Silicon Mac running macOS 14 or later.
 

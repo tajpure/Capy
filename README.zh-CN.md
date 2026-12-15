@@ -15,37 +15,23 @@
   <a href="./README.md">English</a>
 </p>
 
-Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许采集的内容。接入的 Codex、Claude Code、Cursor 等助手可以按需查询，你不用再复制粘贴或重述背景。
+Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许采集的内容。接入的 Codex、Claude Code、Cursor 等助手可以按需查询聊天、网页和终端里的记录，或直接接着另一个助手做到一半的任务继续改，不用再手动复制或重述背景。
 
 ## 使用场景
 
 展开场景，看看助手如何根据一句话找回上下文。动图使用示例数据。
 
 <details open>
-<summary><strong>浏览器里读到的光照实验</strong> · 「刚才那篇文章里，每天光照几小时最好？」</summary>
-
-![Codex 通过 Capy 找回浏览器里读过的示例文章，对比三组幼苗的生长数据，发现每天光照 9 小时的一组长得最快，一周长高 5 厘米。](./assets/demo-article.gif)
-
-</details>
-
-<details>
-<summary><strong>飞书群里的月报通知</strong> · 「查一下昨天定的月报截止时间，写句提醒。」</summary>
-
-![Codex 通过 Capy 查到昨天飞书群里确认的截止时间是周四下午 4 点，并起草了一条月报提醒。](./assets/demo-report.gif)
-
-</details>
-
-<details>
-<summary><strong>ChatGPT 里敲定的权限方案</strong> · 「按刚才在 ChatGPT 里定的权限方案改。」</summary>
-
-![Codex 找回 ChatGPT 里最终敲定的独立授权方案，改为按客户端 ID 检查权限，验证授权 A 后 B 仍无权访问。](./assets/demo-permissions.gif)
-
-</details>
-
-<details>
 <summary><strong>Claude Code 排查分页问题时中断</strong> · 「接着刚才 Claude Code 的工作做。」</summary>
 
 ![Codex 通过 Capy 找回 Claude Code 的排查记录和终端里的失败测试，核对代码后修复分页逻辑，验证前两页的偏移量分别为 0 和 10。](./assets/demo-handoff.gif)
+
+</details>
+
+<details>
+<summary><strong>微信和飞书里的运费规则</strong> · 「按刚才微信和飞书里的需求改一下。」</summary>
+
+![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
 
 </details>
 
@@ -57,9 +43,23 @@ Capy 在 Mac 本地保存前台窗口里的**可见文字**，只记录你允许
 </details>
 
 <details>
-<summary><strong>微信和飞书里的运费规则</strong> · 「按刚才微信和飞书里的需求改一下。」</summary>
+<summary><strong>ChatGPT 里敲定的权限方案</strong> · 「按刚才在 ChatGPT 里定的权限方案改。」</summary>
 
-![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
+![Codex 找回 ChatGPT 里最终敲定的独立授权方案，改为按客户端 ID 检查权限，验证授权 A 后 B 仍无权访问。](./assets/demo-permissions.gif)
+
+</details>
+
+<details>
+<summary><strong>飞书群里的月报通知</strong> · 「查一下昨天定的月报截止时间，写句提醒。」</summary>
+
+![Codex 通过 Capy 查到昨天飞书群里确认的截止时间是周四下午 4 点，并起草了一条月报提醒。](./assets/demo-report.gif)
+
+</details>
+
+<details>
+<summary><strong>浏览器里读到的光照实验</strong> · 「刚才那篇文章里，每天光照几小时最好？」</summary>
+
+![Codex 通过 Capy 找回浏览器里读过的示例文章，对比三组幼苗的生长数据，发现每天光照 9 小时的一组长得最快，一周长高 5 厘米。](./assets/demo-article.gif)
 
 </details>
 
@@ -71,6 +71,7 @@ Capy 只向助手提供**已保存的记录**，不会实时共享屏幕，也�
 - **记录在本机加密保存，无遥测。** 默认 Full 模式保存截图 7 天。Balanced 不保存新截图，仍需屏幕录制权限。两种模式的文字默认不按天删除，较早的长文本可能被压缩。
 - **已连接的助手可以主动查询历史。** 返回内容可能包含完整会话文字，客户端可能转发给模型服务商。MCP 默认不分享截图。自动召回会尝试过滤不相关的聊天，已授权的客户端仍能通过搜索或指定会话读取历史。
 - **随时控制。** 在菜单栏可一键**暂停/恢复 AI 查询**、查看**最近 AI 读取**、**清理最近 5/15 分钟记录**，或按 `⌥⌘S` 随时打开 Shuttle 回放。命令行同样支持 `capy privacy pause`、`capy stop`、`capy audit --details` 与[清理范围预览](./docs/quick-start.zh-CN.md#控制记录和分享)。
+- **可以先小范围试用。** 首次配置时可选 **Balanced 模式**（只存文字、不留截图），先放行 2–3 个工作应用。不想用了运行 `capy uninstall --purge`，即可停止采集、断开客户端并删掉本地数据和钥匙串密钥。
 
 ## 快速开始
 
@@ -296,6 +297,10 @@ capy shuttle
   macOS 在程序更新后偶尔需要重新确认授权。前往「系统设置 → 隐私与安全性 → 屏幕录制 / 辅助功能」，取消勾选并重新勾选对应条目，再运行 `capy stop && capy start` 重启后台守护进程。
 - **不想保存截图、只保留文字怎么办？**<br>
   运行 `capy mode balanced` 切换为纯文本模式（停止保存新截图）；也可通过配置调整截图保留天数与 `max_storage_gb` 媒体空间上限。
+- **后台开着会很耗电或写爆 SSD 吗？**<br>
+  Capy 通过灰度变化检测跳过静止画面，在工作时段外、锁屏或空闲时自动暂停采集与 OCR（待机平均 CPU 约 0.02%、内存约 9 MiB）。如果担心 SSD 写入，使用 `capy mode balanced` 纯文本模式完全不保存截图，5 万条加密文本记录主库仅约 47 MiB；Full 模式也默认 7 天自动清理旧截图，并支持配置 `max_storage_gb` 容量上限（详见[安全与性能](./docs/security-and-performance.zh-CN.md)）。
+- **和 Screenpipe、Rewind 等工具有什么区别？**<br>
+  Capy 体积更小、边界更克制：它是约 6.6 MB 的 macOS 原生工具（Rust + Apple Vision），纯本地运行、不录音频和视频，核心只做两件事——给 Claude Code、Codex、Cursor 等编程助手提供只读 MCP 上下文查询，以及用 Shuttle 回看本地记录。
 - **支持 Intel Mac 吗？**<br>
   目前仅支持 Apple Silicon（M 系列）芯片且系统为 macOS 14 及以上的 Mac。
 

@@ -37,6 +37,13 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let activity = NSMenuItem()
     private let savedTime = NSMenuItem()
     private let aiAccessStatus = NSMenuItem()
+    private let captureModeItem = NSMenuItem()
+    private let permissionsItem = NSMenuItem()
+    private let aiClientsItem = NSMenuItem()
+    private let todayItem = NSMenuItem()
+    private let scheduleItem = NSMenuItem()
+    private let resourcesItem = NSMenuItem()
+    private let storageItem = NSMenuItem()
     private let permissionAction = NSMenuItem()
     private var reminder = PermissionReminder()
     private var permissionAlert: NSAlert?
@@ -94,6 +101,16 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let details = NSMenu(title: label("Status Details", "状态详情"))
         details.autoenablesItems = false
         for item in [activity, savedTime, aiAccessStatus] {
+            item.isEnabled = false
+            details.addItem(item)
+        }
+        details.addItem(.separator())
+        for item in [captureModeItem, permissionsItem, aiClientsItem, todayItem, scheduleItem] {
+            item.isEnabled = false
+            details.addItem(item)
+        }
+        details.addItem(.separator())
+        for item in [resourcesItem, storageItem] {
             item.isEnabled = false
             details.addItem(item)
         }
@@ -202,6 +219,13 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activity.title = status.title
         savedTime.title = status.savedTitle
         aiAccessStatus.title = status.aiAccessTitle
+        captureModeItem.title = status.captureModeTitle
+        permissionsItem.title = status.permissionsTitle
+        aiClientsItem.title = status.aiClientsTitle
+        todayItem.title = status.todayTitle
+        scheduleItem.title = status.scheduleTitle
+        resourcesItem.title = status.resourcesTitle
+        storageItem.title = status.storageTitle
         permissionAction.title = status.missingPermission?.settingsTitle ?? ""
         permissionAction.isHidden = status.missingPermission == nil
         aiPrivacyAction.title = status.aiAccessPaused

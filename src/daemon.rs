@@ -8,14 +8,14 @@ mod metrics;
 mod status;
 use crate::bridge::{CaptureProvider, CaptureRequest, VisibleText};
 use crate::config::{CaptureMode, CapyConfig, CapyPaths};
-use crate::db::{compress_ocr_boxes, CapyDb, NewFrame};
+use crate::db::{compress_ocr_boxes, dir_size_bytes, CapyDb, NewFrame};
 use crate::pipeline::{CleaningPipeline, FlushedSessionBatch, Observation};
 use crate::privacy::{evaluate_privacy, PrivacyDecision};
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeZone};
 pub use metrics::CaptureMetrics;
 use serde::{Deserialize, Serialize};
-use status::{Heartbeat, State};
+use status::{Heartbeat, State, StatusOverview};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -144,10 +144,10 @@ pub fn run_capture(paths: CapyPaths, request_permissions: bool) -> Result<()> {
 pub fn run_capture_with_mode(paths: CapyPaths, mode: StartupPermissionMode) -> Result<()> {
     crate::macos_apps::ensure_menu_bar(&paths);
     let mut status = Heartbeat::default();
-    status.publish(&paths.data_dir, State::Starting, 0);
+    status.publish(&paths.data_dir, State::Starting, 0, None);
     let init = || -> Result<_> { Ok((paths.initialize_config()?, CapyDb::open(&paths.db_file)?)) };
     let (config, db) = init().inspect_err(|_| {
-        status.publish(&paths.data_dir, State::StartupFailed, 0);
+        status.publish(&paths.data_dir, State::StartupFailed, 0, None);
     })?;
     let provider = crate::bridge::MacOSCaptureProvider::new();
     DaemonEngine::new(config, paths, db, provider).run_loop(mode)
@@ -720,6 +720,57 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         self.run_loop(StartupPermissionMode::None)
     }
 
+    fn collect_status_overview(&self, pid: u32) -> StatusOverview {
+        let today_naive = Local::now()
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .expect("valid midnight");
+        let today_start_ts = Local
+            .from_local_datetime(&today_naive)
+            .earliest()
+            .map(|dt| dt.timestamp())
+            .unwrap_or(0);
+        let stats = self
+            .db
+            .get_stats(today_start_ts, &self.paths.chunks_dir)
+            .ok();
+        let proc_usage = process_resource_usage(pid as i32);
+        let log_bytes = fs::metadata(&self.paths.log_file)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let db_total_bytes = stats
+            .as_ref()
+            .map(|s| s.db_size_bytes.saturating_add(s.db_wal_bytes))
+            .unwrap_or(0);
+        let visual_cache_bytes = stats.as_ref().map(|s| s.visual_cache_bytes).unwrap_or(0);
+        let media_cache_bytes = stats.as_ref().map(|s| s.media_cache_bytes).unwrap_or(0);
+        let total_storage_bytes = dir_size_bytes(&self.paths.data_dir).max(
+            db_total_bytes
+                .saturating_add(media_cache_bytes)
+                .saturating_add(log_bytes),
+        );
+        StatusOverview {
+            capture_mode: self.config.capture_mode.label().to_string(),
+            schedule_enabled: self.config.work_schedule.enabled,
+            schedule_weekdays_only: self.config.work_schedule.weekdays_only,
+            schedule_start: self.config.work_schedule.start_time.clone(),
+            schedule_end: self.config.work_schedule.end_time.clone(),
+            today_sessions: stats.as_ref().map(|s| s.today_sessions).unwrap_or(0),
+            today_chars: stats.as_ref().map(|s| s.today_chars).unwrap_or(0),
+            today_tokens: stats.as_ref().map(|s| s.today_tokens).unwrap_or(0),
+            total_sessions: stats.as_ref().map(|s| s.total_sessions).unwrap_or(0),
+            db_total_bytes,
+            visual_cache_bytes,
+            total_storage_bytes,
+            phys_footprint_bytes: proc_usage.as_ref().and_then(|u| u.phys_footprint_bytes),
+            rss_bytes: proc_usage.as_ref().map(|u| u.rss_bytes),
+            cpu_percent_avg: proc_usage.as_ref().and_then(|u| u.cpu_percent_avg),
+            uptime_secs: proc_usage
+                .as_ref()
+                .and_then(|u| u.uptime_secs.map(|s| s.max(0.0) as u64)),
+        }
+    }
+
     fn run_loop(&mut self, permission_mode: StartupPermissionMode) -> Result<()> {
         self.paths.ensure_dirs()?;
         let lease = crate::maintenance::CaptureLease::acquire(&self.paths)?;
@@ -737,7 +788,10 @@ impl<P: CaptureProvider> DaemonEngine<P> {
         );
 
         let mut heartbeat = Heartbeat::default();
-        heartbeat.publish(&self.paths.data_dir, State::Starting, 0);
+        let mut overview = self.collect_status_overview(my_pid);
+        let mut last_overview_at = Instant::now();
+        let mut last_overview_commits = self.metrics.commit.calls;
+        heartbeat.publish(&self.paths.data_dir, State::Starting, 0, Some(&overview));
         // Only the winning owner may prompt. Background launches, status
         // polling and permission retries must never present a system dialog.
         let mut state = match permission_mode {
@@ -752,7 +806,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             StartupPermissionMode::None => State::Starting,
         };
         if state.waiting_for_permission() {
-            heartbeat.publish(&self.paths.data_dir, state, 0);
+            heartbeat.publish(&self.paths.data_dir, state, 0, Some(&overview));
             eprintln!("[capyd] Waiting for capture permission.");
         }
         let mut next_tick = Instant::now();
@@ -778,6 +832,8 @@ impl<P: CaptureProvider> DaemonEngine<P> {
             lease.yield_if_requested(|| self.flush_to_db(Local::now().timestamp()))?;
             if RELOAD_REQUESTED.swap(false, Ordering::SeqCst) {
                 self.reload_config_if_needed(true, Local::now().timestamp());
+                overview = self.collect_status_overview(my_pid);
+                last_overview_at = Instant::now();
                 next_tick = Instant::now();
             }
             let ask_ax = REQUEST_AX_PERMISSION.swap(false, Ordering::SeqCst);
@@ -793,7 +849,12 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                 if let Ok(perms) = self.provider.check_permissions() {
                     if !perms.all_granted() {
                         state = State::PermissionDenied(Some(perms));
-                        heartbeat.publish(&self.paths.data_dir, state, self.metrics.commit.calls);
+                        heartbeat.publish(
+                            &self.paths.data_dir,
+                            state,
+                            self.metrics.commit.calls,
+                            Some(&overview),
+                        );
                     }
                 }
                 next_tick = Instant::now();
@@ -864,6 +925,13 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                     }
                 }
             }
+            if last_overview_at.elapsed() >= Duration::from_secs(30)
+                || self.metrics.commit.calls != last_overview_commits
+            {
+                overview = self.collect_status_overview(my_pid);
+                last_overview_at = Instant::now();
+                last_overview_commits = self.metrics.commit.calls;
+            }
             heartbeat.publish(
                 &self.paths.data_dir,
                 if self.save_failed {
@@ -872,6 +940,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                     state
                 },
                 self.metrics.commit.calls,
+                Some(&overview),
             );
             if self.config.capture_diagnostics {
                 if self
@@ -924,6 +993,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
 
         let shutdown_ts = Local::now().timestamp();
         let result = self.flush_to_db(shutdown_ts);
+        overview = self.collect_status_overview(my_pid);
         heartbeat.publish(
             &self.paths.data_dir,
             if result.is_ok() {
@@ -932,6 +1002,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                 State::SaveFailed
             },
             self.metrics.commit.calls,
+            Some(&overview),
         );
         if let Some(flushed_id) = result.context("Failed to save final capture")? {
             eprintln!("[capyd] flushed active session #{} on shutdown", flushed_id);
