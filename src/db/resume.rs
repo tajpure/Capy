@@ -693,6 +693,8 @@ impl CapyDb {
             key_urls: key_urls_set.into_iter().collect(),
             involved_apps: apps_set.into_iter().collect(),
             context_anchors: anchors_set.into_iter().collect(),
+            lookback_secs: None,
+            auto_expanded: false,
         })
     }
 
@@ -762,11 +764,13 @@ impl CapyDb {
             &[15 * 60, 30 * 60]
         };
 
+        let mut chosen_secs = initial_secs;
         let mut chosen_since = now_ts.saturating_sub(initial_secs);
         let mut pool: Vec<SessionRecord> = Vec::new();
         let mut caller_start = None;
         for &secs in windows {
             let since = now_ts.saturating_sub(secs);
+            chosen_secs = secs;
             chosen_since = since;
             let mut stmt = self.conn.prepare(
                 "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
@@ -819,7 +823,7 @@ impl CapyDb {
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-        self.build_resume_bundle(
+        let mut bundle = self.build_resume_bundle(
             "recent focus",
             "",
             scored.into_iter().map(|(_, s)| s).collect(),
@@ -829,7 +833,10 @@ impl CapyDb {
                 client: exclude_client,
                 kind,
             },
-        )
+        )?;
+        bundle.lookback_secs = Some(chosen_secs);
+        bundle.auto_expanded = time_range_secs.is_none() && chosen_secs > initial_secs;
+        Ok(bundle)
     }
 }
 

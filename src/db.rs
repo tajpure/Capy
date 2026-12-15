@@ -186,6 +186,12 @@ pub struct ResumeBundle {
     pub key_urls: Vec<String>,
     pub involved_apps: Vec<String>,
     pub context_anchors: Vec<String>,
+    /// Actual lookback window applied (in seconds), when bounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lookback_secs: Option<i64>,
+    /// Whether an implicit recent-focus window automatically widened (e.g. 15m -> 30m).
+    #[serde(default)]
+    pub auto_expanded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

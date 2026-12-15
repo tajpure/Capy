@@ -1290,6 +1290,7 @@ fn handle_resume_context(
 
     // A concrete app or topic takes precedence over a coarse object hint.
     // Unknown hints retain the original recent-focus behavior.
+    let mut applied_range_label: Option<String> = None;
     let bundle = if app.is_none() && topic.is_none() {
         let explicit_secs = match time_range_secs {
             Some(Some(secs)) => Some(secs),
@@ -1313,14 +1314,21 @@ fn handle_resume_context(
         .map_err(|e| e.to_string())?
     } else {
         let since_ts = match time_range_secs {
-            Some(Some(secs)) => now_ts.saturating_sub(secs),
-            Some(None) => 0,
+            Some(Some(secs)) => {
+                applied_range_label = Some(format_duration_compact(secs));
+                now_ts.saturating_sub(secs)
+            }
+            Some(None) => {
+                applied_range_label = Some("all".into());
+                0
+            }
             None => {
                 let lookback_days = args
                     .get("lookback_days")
                     .and_then(Value::as_u64)
                     .unwrap_or(7)
                     .clamp(1, 90) as i64;
+                applied_range_label = Some(format!("{lookback_days}d"));
                 now_ts.saturating_sub(lookback_days * 86_400)
             }
         };
@@ -1377,11 +1385,30 @@ fn handle_resume_context(
             }
         }
     }
+    let coverage = if !bundle.candidates.is_empty() || !bundle.conflicts.is_empty() {
+        "ambiguous_candidates"
+    } else if !bundle.found {
+        "none"
+    } else if bundle.companion_sessions.is_empty() {
+        "single_focus"
+    } else {
+        "focus_with_companions"
+    };
+    let time_range_applied = bundle
+        .lookback_secs
+        .map(format_duration_compact)
+        .or(applied_range_label)
+        .unwrap_or_else(|| "15m".into());
     let mut data = json!({
         "status": bundle.status(),
+        "coverage": coverage,
+        "time_range_applied": time_range_applied,
         "requires_confirmation": bundle.requires_confirmation(),
         "recommended_session": null,
     });
+    if bundle.auto_expanded {
+        data["auto_expanded"] = json!(true);
+    }
     if !bundle.candidates.is_empty() {
         data["reason"] = json!("multiple_tasks");
         data["candidates"] = json!(bundle.candidates);
@@ -1611,7 +1638,7 @@ pub fn format_resume_bundle_markdown(bundle: &crate::db::ResumeBundle) -> String
             fmt_ts(p.started_at),
             fmt_ts_hm(p.ended_at),
             meta.join(" | "),
-            redact_secrets(&p.content)
+            fold_build_noise(&redact_secrets(&p.content))
         ));
     }
 
@@ -1710,6 +1737,89 @@ pub(super) fn slice_chars(
     let truncated = start > 0 || end < total_chars;
     let next_offset = (end < total_chars).then_some(end);
     (taken, total_chars, truncated, next_offset)
+}
+
+fn format_duration_compact(secs: i64) -> String {
+    if secs >= 86_400 && secs % 86_400 == 0 {
+        format!("{}d", secs / 86_400)
+    } else if secs >= 3600 && secs % 3600 == 0 {
+        format!("{}h", secs / 3600)
+    } else if secs >= 60 && secs % 60 == 0 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn is_build_noise_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("error")
+        || lower.contains("warning")
+        || lower.contains("failed")
+        || lower.contains("panicked")
+        || trimmed.contains("FAIL")
+        || trimmed.contains("PASS")
+    {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "Compiling ",
+        "Downloading ",
+        "Downloaded ",
+        "Checking ",
+        "Updating crates.io",
+        "Locking ",
+        "Fetching ",
+        "Counting objects:",
+        "Compressing objects:",
+        "Writing objects:",
+        "Receiving objects:",
+        "Resolving deltas:",
+        "remote: Counting objects:",
+        "remote: Compressing objects:",
+        "remote: Resolving deltas:",
+    ];
+    PREFIXES.iter().any(|p| trimmed.starts_with(p))
+}
+
+/// Deterministically collapse runs of 3+ repetitive build/transfer progress lines
+/// in `resume_context` excerpts while keeping the first and last line of each run.
+fn fold_build_noise(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 3 {
+        return text.to_string();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if is_build_noise_line(lines[i]) {
+            let start = i;
+            while i < lines.len() && is_build_noise_line(lines[i]) {
+                i += 1;
+            }
+            let run_len = i - start;
+            if run_len >= 3 {
+                out.push(lines[start].to_string());
+                out.push(format!(
+                    "[... {} build/progress lines omitted ...]",
+                    run_len - 2
+                ));
+                out.push(lines[i - 1].to_string());
+            } else {
+                for line in &lines[start..i] {
+                    out.push((*line).to_string());
+                }
+            }
+        } else {
+            out.push(lines[i].to_string());
+            i += 1;
+        }
+    }
+    out.join("\n")
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -2396,5 +2506,31 @@ mod tests {
         assert_eq!(entries[1].client, "claude-code");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fold_build_noise_collapses_repetitive_lines_without_hiding_errors() {
+        let raw = "\
+$ cargo build
+   Compiling serde v1.0.200
+   Compiling anyhow v1.0.86
+   Compiling rusqlite v0.32.0
+   Compiling capy v0.4.7
+error[E0308]: mismatched types
+   Compiling unrelated v0.1.0
+   Compiling second v0.1.0
+Finished";
+        let folded = fold_build_noise(raw);
+        assert!(folded.contains("Compiling serde v1.0.200"));
+        assert!(folded.contains("[... 2 build/progress lines omitted ...]"));
+        assert!(folded.contains("Compiling capy v0.4.7"));
+        assert!(folded.contains("error[E0308]: mismatched types"));
+        // 2-line run is kept intact
+        assert!(folded.contains("Compiling unrelated v0.1.0"));
+        assert!(folded.contains("Compiling second v0.1.0"));
+
+        assert_eq!(format_duration_compact(900), "15m");
+        assert_eq!(format_duration_compact(1800), "30m");
+        assert_eq!(format_duration_compact(86400 * 7), "7d");
     }
 }
