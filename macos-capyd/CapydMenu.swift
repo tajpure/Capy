@@ -211,7 +211,30 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 range: NSRange(text.startIndex..<range.upperBound, in: text)
             )
         }
-        item.attributedTitle = attributed
+        // AppKit dims attributedTitle on disabled menu items; a non-interactive
+        // label view preserves crisp primary/secondary text without hover highlight.
+        let labelView = NSTextField(labelWithAttributedString: attributed)
+        labelView.lineBreakMode = .byTruncatingTail
+        labelView.sizeToFit()
+        let padX: CGFloat = 14
+        let padY: CGFloat = 3
+        let size = labelView.fittingSize
+        let container = NSView(frame: NSRect(
+            x: 0,
+            y: 0,
+            width: ceil(size.width) + padX * 2,
+            height: ceil(size.height) + padY * 2
+        ))
+        container.autoresizingMask = [.width]
+        labelView.frame = NSRect(
+            x: padX,
+            y: padY,
+            width: ceil(size.width),
+            height: ceil(size.height)
+        )
+        labelView.autoresizingMask = [.width]
+        container.addSubview(labelView)
+        item.view = container
     }
 
     func menuWillOpen(_ menu: NSMenu) { updateCapture() }
@@ -290,6 +313,11 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.representedObject = NSNumber(value: sid)
                 item.isEnabled = true
                 item.toolTip = label("Open session #\(sid) in Shuttle", "在 Shuttle 中查看会话 #\(sid)")
+            } else if entry.ok {
+                item.action = #selector(openShuttle)
+                item.target = self
+                item.isEnabled = true
+                item.toolTip = label("No specific session ID recorded; click to open Shuttle", "该次查询未记录具体会话 ID，点击打开 Shuttle")
             } else {
                 item.isEnabled = false
             }
