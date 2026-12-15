@@ -4,7 +4,7 @@
 
 <h1 align="center">Capy</h1>
 
-<p align="center"><strong>把你看到的上下文，同步给你的 AI。</strong></p>
+<p align="center"><strong>Your memory. Any AI.</strong></p>
 <p align="center">
   <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="下载 GitHub 发布版本" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 及以上" />
@@ -15,11 +15,13 @@
   <a href="./README.md">English</a>
 </p>
 
-Capy 在 Mac 本地打通你跨窗口看过的聊天、网页与终端等应用内容，将人类视角的工作上下文按需同步给任意 AI 助手：
+**换个窗口，AI 也能接着干。** Capy 在 Mac 本地保存你看过的内容，让已接入的 AI 助手按需找回工作线索，省去重新交代背景的时间。
 
-- 微信、飞书聊完需求，切到 Claude Code 直接让它接着改，不用反复复制粘贴
-- 浏览器查完报错、终端跑完测试，让 Codex 自己去翻刚才的上下文线索
-- 忘了几天前在哪个窗口看过的配置或参数，在 Shuttle 里一搜直接回放画面
+- 在 ChatGPT 里讨论方案，切到 Codex 说「按刚才 ChatGPT 确定的权限隔离方案改」。
+- 在微信、飞书确认需求，让 Claude Code 接着修改代码。
+- 浏览器刚报错，让 AI 对照刚才的终端输出排查原因。
+
+Capy 只能查到已采集并保存的内容。遇到多个可能的任务时，助手可以先请你确认。使用浏览器里的 ChatGPT 时，Capy 需要能识别页面网址。
 
 ![场景示例：Claude Code 通过 Capy 找回微信和飞书里的需求，将运费规则改为满 99 元包邮，否则收 6 元](./assets/demo-chat-to-claude.gif)
 
@@ -38,6 +40,68 @@ Capy 在 Mac 本地打通你跨窗口看过的聊天、网页与终端等应用�
 在 Shuttle 里选中两天前的日期，搜索 `timeout`。拖动时间线，从 `local.toml` 回到 `staging.toml`，对照原画面和右侧 OCR 文本，确认 `timeout_ms = 15000`，也就是 15 秒。
 
 ![在 Shuttle 中按日期搜索 timeout，拖动时间线回看 staging.toml，核对预发布环境的 15 秒超时配置](./assets/demo-shuttle-search.gif)
+
+</details>
+
+## 安装前先了解记录范围
+
+- **微信聊天也可能被记录。** 默认采集符合规则的前台窗口。可以只允许工作应用，或用 `capy config allow` 调整。允许整个浏览器也可能包含个人标签页。过滤规则只影响新记录。
+- **记录在本机加密保存，无遥测。** 默认 Full 模式保存截图 7 天。Balanced 不保存新截图，仍需屏幕录制权限。两种模式的文字默认不按天删除，较早的长文本可能被压缩。
+- **已连接的助手可以主动查询历史。** 返回内容可能包含完整会话文字，客户端可能转发给模型服务商。MCP 默认不分享截图。自动召回会尝试过滤不相关的聊天，已授权的客户端仍能通过搜索或指定会话读取历史。
+- **随时控制。** `capy privacy pause` 暂停 AI 查询，`capy stop` 停止新采集。用 `capy audit --details` 查看返回的会话编号和类型。删除前请先[预览清理范围](./docs/quick-start.zh-CN.md#控制记录和分享)。
+
+## 快速开始
+
+适用于 Apple Silicon Mac，macOS 14 及以上。
+
+```sh
+brew install tajpure/tap/capy
+capy setup
+```
+
+1. 选择保存方式和允许采集的应用，核对后确认启动。按 macOS 提示授予「屏幕录制」和「辅助功能」权限。
+2. 用空格勾选 AI 客户端，回车保存。让完成页上的 `CapyCheck` 测试码保持可见，等向导提示已保存。
+3. 重启已接入的客户端，打开新对话，问「用 Capy 查一下，刚才安装完成页上 CapyCheck 后面的数字是什么？」核对答案。
+
+终端不在采集范围内时，可把测试行写进允许的应用。Lite 仅支持「文本编辑」。随时按 Esc 跳过测试。已安装的版本若没有测试码，可展开下方手动验证。可选的 [Agent Skill](./skills/capy/SKILL.md) 会引导助手在你提到其他窗口时主动查找记录。
+
+<details>
+<summary>安装脚本</summary>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
+```
+
+安装包包含 `capy` 命令行工具、后台采集和 MCP 服务、菜单栏应用及 Shuttle 回放窗口。安装脚本默认写入 `~/.local/bin`。若终端找不到 `capy`，可先运行 `export PATH="$HOME/.local/bin:$PATH"`。
+
+</details>
+
+<details>
+<summary>离线安装包与源码构建</summary>
+
+- **离线安装包**。从 [GitHub Releases](https://github.com/tajpure/capy/releases) 下载文件名以 `-setup.zip` 结尾的安装包，解压后打开 `Capy/Install.command`。安装结束后会自动进入配置向导。
+- **源码构建**（需 Rust stable、Xcode Command Line Tools 与 macOS 14+ SDK）：
+
+```sh
+cargo build --release --locked --bins
+export PATH="$PWD/target/release:$PATH"
+bash macos-shuttle/build_shuttle.sh
+```
+
+</details>
+
+<details>
+<summary>手动验证与故障排查</summary>
+
+`verified` 只表示客户端成功调用过工具。完成页的「Test record returned」表示 Capy 把本次测试码返回给了客户端。最终回答仍需自己核对。
+
+1. 运行 `capy status`，确认后台服务正在运行，并检查采集模式和系统权限。
+2. 在「文本编辑」里新建文档，输入 `CapyCheck`，再写一个自己选的测试词。让窗口在前台停留几秒，切回终端运行 `capy search "CapyCheck" --last 15m`，确认结果里有刚才的文档。
+3. 在已接入的助手里开启新对话，问「用 Capy 查一下，我刚才在文本编辑里把哪个词写在 CapyCheck 后面？」核对答案，再运行 `capy agents` 查看客户端是否显示 `verified`。用 `capy audit --limit 5` 可查看最近的工具调用。
+
+如果本地能搜到，但助手查不到，运行 `capy doctor`（脚本可用 `capy doctor --json`）。它会检查多套安装、AI 查询是否暂停，并对比已启用客户端与后台服务的程序路径、版本和数据目录。检查不会运行客户端配置中的命令或弹出密码框。CLI 和 MCP 可能拥有不同的钥匙串权限，因此报告会分别列出 CLI 的静默读取结果和 MCP 记录的拒绝时间。该客户端成功调用工具后会清除拒绝记录。
+
+MCP 随 Capy 一起升级。如果客户端指向开发构建或带版本号的 Homebrew 路径，请用准备长期使用的那套 Capy 运行 `capy agents --snippet`，按需传入相同的 `--data-dir` 和 `--config`。对照输出更新客户端的启动命令和参数，保留工具权限。新接入的 Homebrew 客户端会优先使用指向同一程序的稳定 `opt` 链接。升级后重新连接客户端即可加载新版服务。诊断不会改写客户端配置。更多排查方法见[上手指南](./docs/quick-start.zh-CN.md)。
 
 </details>
 
@@ -70,64 +134,9 @@ Capy 只查询已保存的记录。Full 模式支持截图回放，Balanced 模�
 
 </details>
 
-## 快速开始
+## 使用说明
 
-适用于 Apple Silicon Mac，macOS 14 及以上。
-
-### 1. 安装
-
-**方式一：Homebrew**
-
-```sh
-brew install tajpure/tap/capy
-```
-
-**方式二：安装脚本**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
-```
-
-安装包包含 `capy` 命令行工具、后台采集和 MCP 服务、菜单栏应用及 Shuttle 回放窗口。安装脚本默认写入 `~/.local/bin`。若终端找不到 `capy`，可先运行 `export PATH="$HOME/.local/bin:$PATH"`。
-
-<details>
-<summary>离线安装包与源码构建</summary>
-
-- **离线安装包**。从 [GitHub Releases](https://github.com/tajpure/capy/releases) 下载文件名以 `-setup.zip` 结尾的安装包，解压后打开 `Capy/Install.command`。安装结束后会自动进入配置向导。
-- **源码构建**（需 Rust stable、Xcode Command Line Tools 与 macOS 14+ SDK）：
-
-```sh
-cargo build --release --locked --bins
-export PATH="$PWD/target/release:$PATH"
-bash macos-shuttle/build_shuttle.sh
-```
-
-</details>
-
-### 2. 初次配置
-
-```sh
-capy setup
-```
-
-按引导完成以下三步：
-1. **确认采集模式与保存范围**。新安装默认 Full 模式（截图本地保留 7 天）；若只想保存文字，可在首次设置前运行 `capy mode balanced`，或用 `capy mode` 切换 Full / Balanced / Lite。只想预览不改动时，运行 `capy setup --preview`。
-2. **授予系统权限并启动采集**。按 macOS 提示开启「屏幕录制」与「辅助功能」权限。
-3. **勾选要接入的 AI 助手**。用空格选择客户端、回车保存，然后重启对应客户端并开启新对话。已连接的客户端可能将查询结果发送给模型服务商。
-
-### 3. 验证采集和 AI 接入
-
-1. 运行 `capy status`，确认后台服务正在运行，并检查采集模式和系统权限。
-2. 在「文本编辑」里新建文档，输入 `CapyCheck`，再写一个自己选的测试词。让窗口在前台停留几秒，切回终端运行 `capy search "CapyCheck" --last 15m`，确认结果里有刚才的文档。
-3. 在已接入的助手里开启新对话，问「用 Capy 查一下，我刚才在文本编辑里把哪个词写在 CapyCheck 后面？」核对答案，再运行 `capy agents` 查看客户端是否显示 `verified`。用 `capy audit --limit 5` 可查看最近的工具调用。
-
-如果本地能搜到，但助手查不到，运行 `capy doctor`（脚本可用 `capy doctor --json`）。它会检查多套安装、AI 查询是否暂停，并对比已启用客户端与后台服务的程序路径、版本和数据目录。检查不会运行客户端配置中的命令或弹出密码框。CLI 和 MCP 可能拥有不同的钥匙串权限，因此报告会分别列出 CLI 的静默读取结果和 MCP 记录的拒绝时间。该客户端成功调用工具后会清除拒绝记录。
-
-MCP 随 Capy 一起升级。如果客户端指向开发构建或带版本号的 Homebrew 路径，请用准备长期使用的那套 Capy 运行 `capy agents --snippet`，按需传入相同的 `--data-dir` 和 `--config`。对照输出更新客户端的启动命令和参数，保留工具权限。新接入的 Homebrew 客户端会优先使用指向同一程序的稳定 `opt` 链接。升级后重新连接客户端即可加载新版服务。诊断不会改写客户端配置。更多排查方法见[上手指南](./docs/quick-start.zh-CN.md)。
-
-### 4. 使用说明
-
-#### 在 AI 助手中调用
+### 在 AI 助手中调用
 
 在已授权的 Claude Code、Codex 或 Cursor 等客户端里，可以直接让助手通过 Capy 找回刚看过的聊天、网页或终端输出，无需复制粘贴。
 
@@ -152,7 +161,7 @@ npx skills add tajpure/capy
 
 也可手动将 [skills/capy/SKILL.md](./skills/capy/SKILL.md) 放入客户端的 Skills 目录，或把规则加入 `CLAUDE.md` / `AGENTS.md`。
 
-#### 交互主界面（`capy`）
+### 交互主界面（`capy`）
 
 不带参数运行 `capy` 打开交互主页，可一站式启停后台采集、管理 AI 客户端授权、检索历史、打开 Shuttle、查看运行状态与调整隐私和采集规则（支持方向键或数字键 `1–9` 快速跳转）：
 
@@ -162,7 +171,7 @@ capy
 
 ![Capy 交互主界面](./assets/demo-home.png)
 
-#### 接续最近上下文（`capy resume`）
+### 接续最近上下文（`capy resume`）
 
 按应用名或主题关键词快速聚合最近相关会话，并自动关联同一任务下的其他窗口记录，配合 `capy read <编号>` 查看完整原文：
 
@@ -172,7 +181,7 @@ capy resume --from "Google Chrome" Shuttle
 
 ![Capy 找回 Chrome 中的 Shuttle 指南及相关终端命令](./assets/demo-resume.png)
 
-#### 跨应用关键词检索（`capy search`）
+### 跨应用关键词检索（`capy search`）
 
 按关键词、应用或时间范围检索所有本地记录，直接高亮命中片段、窗口标题与网页 URL：
 
@@ -182,7 +191,7 @@ capy search "Shuttle"
 
 ![Capy 在 Chrome 和 Alacritty 中检索 Shuttle 的结果](./assets/demo-search.png)
 
-#### Shuttle 时间线回放与溯源（`capy shuttle`）
+### Shuttle 时间线回放与溯源（`capy shuttle`）
 
 运行 `capy shuttle` 打开原生时间线回放窗口，按日期、应用色带和关键词拖动浏览历史画面，并在右侧面板直接查看与复制重排后的 OCR 原文：
 
@@ -192,7 +201,7 @@ capy shuttle
 
 ![Capy Shuttle 时间线回放与 OCR 面板预览](./assets/shuttle-preview.png)
 
-#### 隐私与授权管理（`capy privacy`）
+### 隐私与授权管理（`capy privacy`）
 
 运行 `capy privacy` 查看当前状态。底部的 **Optional actions** 列出可单独执行的操作，**Read-only commands** 只查看信息或预览清理范围。
 
@@ -215,7 +224,7 @@ capy shuttle
 
 | 工具 | 用途 |
 | --- | --- |
-| `resume_context` | 不传参数时找回最近的工作上下文，也可指定应用或主题 |
+| `resume_context` | 默认找回最近的工作。可指定应用或主题，也可用 `target_kind` 找方案、报错、文章或工作群消息 |
 | `query_sessions` | 按关键词、应用或时间检索会话，省略关键词可浏览时间线 |
 | `read_session` | 按 ID 读取会话原文、时间线或指定帧，支持分页和批量读取（每次最多 5 个会话） |
 

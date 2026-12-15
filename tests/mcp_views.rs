@@ -110,6 +110,7 @@ fn shuttle_views_over_one_stdio_connection() {
         let result = &reply["result"];
         if let Some(data) = result.get("structuredContent") {
             assert_eq!(result["isError"], false);
+            assert_eq!(data["history_access"], "allowed");
             assert_eq!(result["content"].as_array().unwrap().len(), 1);
             assert_eq!(
                 serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap())
@@ -202,6 +203,30 @@ fn shuttle_views_over_one_stdio_connection() {
         assert_eq!(r["isError"], true, "{r}");
         assert!(!r.to_string().contains("unrelated"));
         assert!(r.get("structuredContent").is_none());
+    }
+    let batch = read(json!({"session_ids":[sid,999999]}));
+    assert_eq!(batch["isError"], false);
+    let page = read(json!({"session_id":sid,"view":"raw","offset":99999}));
+    assert_eq!(page["structuredContent"]["text"], "");
+    let audit = capy::mcp::read_mcp_audit(&path, 50);
+    let returned = |index: usize| audit[index].returned.as_ref().unwrap();
+    assert_eq!(returned(0)[0].kind, "metadata");
+    assert_eq!(returned(1).len(), 1);
+    assert_eq!(returned(1)[0].session_id, sid);
+    assert_eq!(returned(1)[0].app, "Demo");
+    assert_eq!(audit[1].images, Some(0));
+    assert_eq!(audit[2].status.as_deref(), Some("error"));
+    assert!(returned(2).is_empty());
+    assert_eq!(returned(audit.len() - 1).len(), 4);
+    assert!(audit.iter().any(|entry| entry
+        .returned
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|r| r.kind == "frame")));
+    let log = std::fs::read_to_string(capy::mcp::audit_log_path(&path)).unwrap();
+    for marker in ["shipping.js", "unrelated-record", "Review", "订单满"] {
+        assert!(!log.contains(marker));
     }
     std::fs::write(capy::mcp::pause_marker(&path), "").unwrap();
     for view in ["frame", "session", "raw", "timeline"] {

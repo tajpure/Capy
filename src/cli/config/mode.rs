@@ -6,7 +6,7 @@ use capy::ui::{MenuSession, SelectMenuItem, Theme};
 use serde_json::json;
 use std::io::{self, IsTerminal};
 
-fn pick(ui: &Theme, config: &CapyConfig) -> Result<Option<CaptureMode>> {
+pub(in crate::cli) fn pick(ui: &Theme, config: &CapyConfig) -> Result<Option<CaptureMode>> {
     let standalone = !MenuSession::active();
     let _session = MenuSession::enter()?;
     if standalone {
@@ -48,7 +48,7 @@ fn pick(ui: &Theme, config: &CapyConfig) -> Result<Option<CaptureMode>> {
         .map(|index| QUICK_MODES[index]))
 }
 
-fn apply(config: &mut CapyConfig, mode: CaptureMode) {
+pub(in crate::cli) fn apply(config: &mut CapyConfig, mode: CaptureMode) {
     if mode == CaptureMode::Full && config.image_days() == 0 {
         if config.retention_days == 0 {
             config.retention_days = DEFAULT_RETENTION_DAYS;

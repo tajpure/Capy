@@ -1,6 +1,8 @@
 /target
 /dist
 /npm/capy-cli/bin
+docs/just-now-*.csv
+docs/just-now-*.events.jsonl
 *.tgz
 /.DS_Store
 *.db

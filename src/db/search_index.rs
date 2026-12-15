@@ -164,13 +164,14 @@ pub(super) fn candidates(
     let short = term.chars().count() < 3;
     let like = r"(s.content LIKE ?3 ESCAPE '\' OR s.window_title LIKE ?3 ESCAPE '\'
                   OR s.url LIKE ?3 ESCAPE '\' OR s.context_anchor LIKE ?3 ESCAPE '\')";
+    let app_predicate = super::search_app_predicate(app_like);
     let query = |source: &str, predicate: &str, needle: &str, grams: Option<&str>| {
         let sql = format!(
             r"SELECT s.id, s.source_type, s.app_bundle_id, s.app_name, s.window_title, s.url,
                      s.context_anchor, s.content, s.token_estimate, s.started_at, s.ended_at
               FROM {source}
               WHERE s.ended_at >= ?1
-                AND (?2 IS NULL OR lower(s.app_name) LIKE ?2 ESCAPE '\' OR lower(s.app_bundle_id) LIKE ?2 ESCAPE '\')
+                AND {app_predicate}
                 AND {predicate}
               ORDER BY s.{time} DESC LIMIT ?4"
         );

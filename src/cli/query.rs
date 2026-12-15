@@ -280,7 +280,10 @@ pub(super) fn cmd_resume(
     let bundle = request.fetch(&db, lookback_days, win_mins, now_ts)?;
 
     if as_json {
-        println!("{}", serde_json::to_string_pretty(&bundle)?);
+        let mut data = serde_json::to_value(&bundle)?;
+        data["status"] = bundle.status().into();
+        data["requires_confirmation"] = bundle.requires_confirmation().into();
+        println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
     }
 
@@ -293,8 +296,12 @@ pub(super) fn cmd_resume(
         ui.bold("Resume"),
         mark(&request.description(&bundle))
     );
+    if !bundle.candidates.is_empty() {
+        print!("{}", format_resume_bundle_markdown(&bundle));
+        return Ok(());
+    }
     if !bundle.found {
-        println!("No saved match in the last {lookback_days} days.");
+        println!("{}", format_resume_bundle_markdown(&bundle));
         return Ok(());
     }
     let previews = request.previews(&db, &bundle, 200)?;
@@ -466,7 +473,12 @@ pub(super) fn cmd_pin(
     Ok(())
 }
 
-pub(super) fn cmd_audit(paths: &CapyPaths, limit: usize, as_json: bool) -> Result<()> {
+pub(super) fn cmd_audit(
+    paths: &CapyPaths,
+    limit: usize,
+    as_json: bool,
+    details: bool,
+) -> Result<()> {
     let entries = capy::mcp::read_mcp_audit(&paths.db_file, limit);
     if as_json {
         println!("{}", serde_json::to_string_pretty(&entries)?);
@@ -496,6 +508,26 @@ pub(super) fn cmd_audit(paths: &CapyPaths, limit: usize, as_json: bool) -> Resul
             ui.cyan(&e.tool),
             ui.dim(target)
         );
+        if let Some(rows) = &e.returned {
+            println!(
+                "    {} · records {} · images {}",
+                e.status.as_deref().unwrap_or("unknown"),
+                rows.len(),
+                e.images.unwrap_or(0)
+            );
+            if details {
+                for row in rows {
+                    println!("      #{}  {}  {}", row.session_id, row.app, row.kind);
+                }
+            }
+        } else {
+            println!("    Returned records unknown (older log)");
+        }
+    }
+    if details {
+        println!("Open a retained record with capy read <id>. Deleted records are unavailable.");
+    } else {
+        println!("Use capy audit --details to list returned records.");
     }
     Ok(())
 }

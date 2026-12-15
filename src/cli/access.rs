@@ -102,6 +102,7 @@ fn print_agent_list(
 }
 
 fn print_access_hints(ui: &Theme) {
+    println!("  Verified means a tool call succeeded, even if no records matched.");
     println!(
         "\n  {}  {}",
         ui.dim("Manage:"),

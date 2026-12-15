@@ -154,8 +154,21 @@ impl std::fmt::Display for ResumeConflict {
     }
 }
 
+/// A reference for disambiguation, never an excerpt from a competing task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeCandidate {
+    pub session_id: i64,
+    pub app: String,
+    pub started_at: i64,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ResumeBundle {
+    /// Older evidence in the same conversation. Its body was not returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_session: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<ResumeCandidate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<ResumeConflict>,
     pub topic: String,
@@ -163,6 +176,12 @@ pub struct ResumeBundle {
     pub anchor_window_start: Option<i64>,
     pub anchor_window_end: Option<i64>,
     pub primary_sessions: Vec<SessionRecord>,
+    /// Primary records shortened by the resume excerpt budget, after time filtering.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub truncated_session_ids: Vec<i64>,
+    /// A suspension cue in the selected discussion. Verify against the text.
+    #[serde(default)]
+    pub possible_hold: bool,
     pub companion_sessions: Vec<CompanionExcerpt>,
     pub key_urls: Vec<String>,
     pub involved_apps: Vec<String>,
@@ -678,35 +697,20 @@ impl CapyDb {
         };
 
         let app_filter = q.app.map(str::trim).filter(|s| !s.is_empty());
-        let app_like = app_filter.map(|a| format!("%{}%", escape_like(a)));
+        let app_like = app_filter.map(|a| format!("%{}%", escape_like(&a.to_ascii_lowercase())));
 
-        let sql = if app_like.is_some() {
-            format!(
-                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                        context_anchor, {content_expr}, token_estimate, started_at, ended_at
-                 FROM sessions
-                 WHERE ended_at >= ?1 AND started_at < ?2
-                   AND (app_name LIKE ?3 ESCAPE '\\' OR app_bundle_id LIKE ?3 ESCAPE '\\')
-                 ORDER BY started_at ASC, id ASC"
-            )
-        } else {
-            format!(
-                "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
-                        context_anchor, {content_expr}, token_estimate, started_at, ended_at
-                 FROM sessions
-                 WHERE ended_at >= ?1 AND started_at < ?2
-                 ORDER BY started_at ASC, id ASC"
-            )
-        };
-
+        let predicate = search_app_predicate(app_like.as_deref());
+        let sql = format!(
+            "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
+                    context_anchor, {content_expr}, token_estimate, started_at, ended_at
+             FROM sessions s
+             WHERE ended_at >= ?1 AND {predicate} AND started_at < ?3
+             ORDER BY started_at ASC, id ASC"
+        );
         let mut stmt = self.conn.prepare(&sql)?;
-        let raw_sessions: Vec<SessionRecord> = if let Some(ref pat) = app_like {
-            stmt.query_map(params![win_start, win_end, pat], map_session_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        } else {
-            stmt.query_map(params![win_start, win_end], map_session_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
+        let raw_sessions = stmt
+            .query_map(params![win_start, app_like, win_end], map_session_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
         let total_sessions = raw_sessions.len();
         let mut items: Vec<TimelineItem> = Vec::new();
@@ -866,6 +870,7 @@ mod media;
 mod preview;
 mod restore;
 mod resume;
+pub(crate) use resume::TargetKind;
 mod search_index;
 #[cfg(test)]
 mod search_index_tests;
@@ -956,6 +961,17 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
         started_at: row.get(9)?,
         ended_at: row.get(10)?,
     })
+}
+
+// Share the same localized names across indexed, fuzzy and timeline reads.
+// Match aliases exactly to avoid including similarly named unrelated apps.
+// The caller binds an escaped LIKE pattern to ?2 and aliases sessions as s.
+fn search_app_predicate(pattern: Option<&str>) -> &'static str {
+    match pattern {
+        Some("%飞书%" | "%feishu%") => "(?2 IS NOT NULL AND lower(s.app_name) IN ('feishu','飞书'))",
+        Some("%微信%" | "%wechat%") => "(?2 IS NOT NULL AND (lower(s.app_name) IN ('wechat','微信') OR lower(s.app_bundle_id)='com.tencent.xinwechat'))",
+        _ => r"(?2 IS NULL OR lower(s.app_name) LIKE ?2 ESCAPE '\' OR lower(s.app_bundle_id) LIKE ?2 ESCAPE '\')",
+    }
 }
 
 fn escape_like(s: &str) -> String {

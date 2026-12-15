@@ -11,8 +11,8 @@ use capy::daemon::{
     request_daemon_screen_permission, request_daemon_stop, StartupPermissionMode,
 };
 use capy::db::CapyDb;
-use capy::init::{client_next_step, discover_mcp_clients};
-use capy::mcp::{load_mcp_verification, pause_marker};
+use capy::init::discover_mcp_clients;
+use capy::mcp::{load_mcp_verification, pause_marker, read_mcp_audit, setup_tag, McpAuditEntry};
 use capy::ui::{human_bytes, shorten_home, MenuSession, Report, SelectMenuItem, Theme};
 use chrono::Local;
 use clap::ValueEnum;
@@ -535,13 +535,41 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
     let mut report = Report::new(title, "Review before recording");
 
     let fresh = !paths.config_file.try_exists()? && !paths.db_file.try_exists()?;
-    let cfg = paths.effective_config()?;
+    let interactive = !preview && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let mut cfg = paths.effective_config()?;
+    let mut staged = None;
+    if fresh && interactive {
+        let original = paths.preferences()?;
+        let mut choice = original.clone();
+        let ui = Theme::detect();
+        let Some(mode) = crate::cli::config::mode::pick(&ui, &choice)? else {
+            return Ok(());
+        };
+        crate::cli::config::mode::apply(&mut choice, mode);
+        if !crate::cli::config::pick_setup_apps(&ui, &mut choice)? {
+            return Ok(());
+        }
+        cfg.capture_mode = choice.capture_mode;
+        cfg.allow_apps.clone_from(&choice.allow_apps);
+        staged = Some((original, choice));
+    }
     report.section(if fresh {
-        "Default settings · text and snapshots"
+        "Recording settings"
     } else {
         "Your settings · unchanged"
     });
     show_recording_rules(&mut report, &cfg);
+    report.line("  Allowed browsers may include personal tabs. Filters affect new capture only.");
+    report.line("  Balanced still needs screen access. It does not delete existing images.");
+    if cfg.retention.cold_after_days > 0 {
+        report.line(format!(
+            "  Older text may be shortened after {} days.",
+            cfg.retention.cold_after_days
+        ));
+    }
+    report.line(
+        "  capy stop / start controls capture. capy privacy pause / resume controls AI queries.",
+    );
     report.section("Who can read saved history");
     show_access(
         &mut report,
@@ -601,6 +629,14 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
                 println!("  Cancelled. No settings changed.");
                 return Ok(());
             }
+            if let Some((original, choice)) = staged {
+                let guard = paths.confirm_preferences(&original)?;
+                anyhow::ensure!(
+                    !paths.config_file.try_exists()? && !paths.db_file.try_exists()?,
+                    "Setup changed in another window. Reopen setup."
+                );
+                guard.save(&choice)?;
+            }
         }
         if native_app {
             setup_native_app_permissions(paths)?;
@@ -618,8 +654,10 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
     let ui = Theme::detect();
     let target_clients = resolve_setup_clients(&access_result);
     let mut final_lines = Vec::new();
+    let test = SetupTest::new()?;
+
     ui.watch_page("Set up  /  Verification", |_width| {
-        let snapshot = collect_setup_readiness(paths, &target_clients, setup_started_at);
+        let snapshot = collect_setup_readiness(paths, &target_clients, setup_started_at, &test);
         let (lines, hint) = render_setup_readiness(&ui, &snapshot);
         final_lines = lines.clone();
         (lines, hint)
@@ -644,6 +682,40 @@ struct SetupReadiness {
     configured_clients: Vec<(String, String)>,
     connected_client: Option<String>,
     verified_client: Option<(String, String)>,
+    test: SetupTest,
+    saved: bool,
+    returned: bool,
+    paused: bool,
+}
+
+#[derive(Debug, Clone)]
+struct SetupTest {
+    marker: String,
+    started: i64,
+}
+
+impl SetupTest {
+    fn new() -> Result<Self> {
+        use std::io::Read;
+        let mut bytes = [0u8; 4];
+        fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        Ok(Self {
+            marker: format!("CapyCheck {:08}", u32::from_le_bytes(bytes) % 100_000_000),
+            started: Local::now().timestamp(),
+        })
+    }
+
+    fn returned_by(&self, entry: &McpAuditEntry, saved_ids: &[i64], clients: &[String]) -> bool {
+        entry.ts >= self.started
+            && entry.ok
+            && clients.contains(&entry.client)
+            && matches!(entry.status.as_deref(), Some("returned" | "resolved"))
+            && entry.returned.iter().flatten().any(|r| {
+                saved_ids.contains(&r.session_id)
+                    && r.setup_tag.is_some()
+                    && r.setup_tag == setup_tag(&self.marker)
+            })
+    }
 }
 
 fn resolve_setup_clients(result: &AccessSelectionResult) -> Vec<(String, String)> {
@@ -669,6 +741,7 @@ fn collect_setup_readiness(
     paths: &CapyPaths,
     configured_clients: &[(String, String)],
     setup_started_at: i64,
+    test: &SetupTest,
 ) -> SetupReadiness {
     let permissions = read_daemon_permissions(&paths.data_dir, &paths.pid_file)
         .or_else(|| MacOSCaptureProvider::check_permissions_static().ok())
@@ -677,8 +750,9 @@ fn collect_setup_readiness(
             accessibility: false,
         });
     let daemon_running = active_daemon_pid(&paths.pid_file).is_some();
-    let session_count = CapyDb::open_preview(&paths.db_file)
-        .ok()
+    let db = CapyDb::open_preview(&paths.db_file).ok();
+    let session_count = db
+        .as_ref()
         .and_then(|db| {
             let today = local_midnight(Local::now().date_naive()).ok()?;
             db.get_stats(today, &paths.chunks_dir)
@@ -688,31 +762,41 @@ fn collect_setup_readiness(
         .unwrap_or(0);
     let verification = load_mcp_verification(&paths.db_file);
 
-    let verified_client = verification
-        .verified_since(setup_started_at)
-        .map(|(client, tool, _)| (client.to_string(), tool.to_string()))
-        .or_else(|| {
-            configured_clients.iter().find_map(|(id, name)| {
-                let act = verification.match_client(id, name)?;
-                act.last_tool_call_at.map(|_| {
-                    (
-                        act.client_name.clone(),
-                        act.last_tool.clone().unwrap_or_else(|| "query".into()),
-                    )
-                })
-            })
+    let clients: Vec<_> = configured_clients
+        .iter()
+        .filter_map(|(id, name)| verification.match_client(id, name))
+        .collect();
+    let verified_client = clients
+        .iter()
+        .filter(|a| a.last_tool_call_at.is_some_and(|ts| ts >= setup_started_at))
+        .max_by_key(|a| a.last_tool_call_at)
+        .map(|a| {
+            (
+                a.client_name.clone(),
+                a.last_tool.clone().unwrap_or_else(|| "query".into()),
+            )
         });
-
-    let connected_client = verification
-        .connected_since(setup_started_at)
-        .map(|(client, _)| client.to_string())
-        .or_else(|| {
-            configured_clients.iter().find_map(|(id, name)| {
-                let act = verification.match_client(id, name)?;
-                act.initialized_at.map(|_| act.client_name.clone())
-            })
-        });
-
+    let connected_client = clients
+        .iter()
+        .filter(|a| a.initialized_at.is_some_and(|ts| ts >= setup_started_at))
+        .max_by_key(|a| a.initialized_at)
+        .map(|a| a.client_name.clone());
+    let names: Vec<_> = clients.iter().map(|a| a.client_name.clone()).collect();
+    let saved_ids: Vec<_> = db
+        .as_ref()
+        .and_then(|db| {
+            db.search_sessions(&test.marker, Some(test.started), None, 10, 300)
+                .ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.snippet.contains(&test.marker))
+        .map(|h| h.session_id)
+        .collect();
+    let returned = !saved_ids.is_empty()
+        && read_mcp_audit(&paths.db_file, 50)
+            .iter()
+            .any(|e| test.returned_by(e, &saved_ids, &names));
     SetupReadiness {
         permissions,
         daemon_running,
@@ -720,6 +804,10 @@ fn collect_setup_readiness(
         configured_clients: configured_clients.to_vec(),
         connected_client,
         verified_client,
+        test: test.clone(),
+        saved: !saved_ids.is_empty(),
+        returned,
+        paused: capy::mcp::access_paused(&paths.db_file),
     }
 }
 
@@ -728,7 +816,8 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
     let fully_verified = state.permissions.all_granted()
         && state.daemon_running
         && state.session_count > 0
-        && state.verified_client.is_some();
+        && state.returned
+        && !state.paused;
 
     if fully_verified {
         lines.push(format!(
@@ -736,11 +825,11 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
             ui.green_bold("✓"),
             ui.green_bold("Setup complete — Capy is recording and connected.")
         ));
-    } else if !state.configured_clients.is_empty() && state.verified_client.is_none() {
+    } else if !state.configured_clients.is_empty() {
         lines.push(format!(
             "  {} {}",
             ui.amber("◷"),
-            ui.bold("Almost done — complete 1 test query to verify connection")
+            ui.bold("Almost done · verify one saved record")
         ));
     } else if state.permissions.all_granted() && state.daemon_running {
         lines.push(format!(
@@ -840,7 +929,7 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
     // 4. Client query verification
     let verify_row = if let Some((client, tool)) = &state.verified_client {
         format!(
-            "  {} {:<16} Verified · {} called {}",
+            "  {} {:<16} {} called {}",
             ui.green("✓"),
             ui.bold("Client query"),
             client,
@@ -871,36 +960,42 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
     lines.push(verify_row);
 
     lines.push(String::new());
-    if fully_verified {
+    if state.configured_clients.is_empty() {
+        lines.push("  Open Agent access anytime to connect an AI client.".into());
+    } else if state.paused {
+        lines.push("  AI queries are paused. Use capy privacy resume when ready.".into());
+    } else if fully_verified {
         lines.push(format!(
-            "  {}",
-            ui.dim("Quick test (10s): switch to Chrome/WeChat for a few seconds, then run `capy resume` or ask your AI: \"What was I just looking at?\"")
+            "  Test record returned. Compare the answer with {}.",
+            state.test.marker
         ));
-    } else if !state.configured_clients.is_empty() && state.verified_client.is_none() {
-        let step = if state.configured_clients.len() == 1 {
-            let (id, name) = &state.configured_clients[0];
-            client_next_step(id, name)
+    } else if !state.permissions.all_granted() || !state.daemon_running {
+        lines.push("  Check capture and permissions with capy status, then retry setup.".into());
+    } else {
+        lines.push(format!("  {}", ui.bold(&state.test.marker)));
+        if !state.saved {
+            lines.push("  Waiting for this code to be saved. Keep this window visible.".into());
+            if Local::now().timestamp() - state.test.started >= 15 {
+                lines.push(
+                    "  If this window is excluded, type the line above in an allowed app.".into(),
+                );
+                lines.push("  Lite requires TextEdit. Check filters with capy privacy.".into());
+            }
         } else {
-            let (_, first) = &state.configured_clients[0];
-            format!(
-                "Restart one updated client (e.g. {first}), open a new chat, and ask: \"What was I just working on?\""
-            )
-        };
-        lines.push(format!("  {} {}", ui.accent_bold("Next step:"), step));
-        lines.push(format!(
-            "  {}",
-            ui.dim("10s smoke test: switch to another window for 5s, then ask your AI or run `capy resume`.")
-        ));
-    } else if state.configured_clients.is_empty() {
-        lines.push(format!(
-            "  {} {}",
-            ui.accent_bold("Next step:"),
-            "Open Agent access anytime to connect an AI client, or run `capy agents --snippet`."
-        ));
+            let client = &state.configured_clients[0].1;
+            if state.connected_client.is_none() && state.verified_client.is_none() {
+                lines.push(format!("  Restart {client} and open a new chat."));
+            } else if state.verified_client.is_some() {
+                lines.push("  Tool connected. This test code has not been returned yet.".into());
+            }
+            lines.push(
+                "  Ask: What number followed CapyCheck on my latest Capy setup screen?".into(),
+            );
+            lines.push("  Use capy doctor if the client cannot read the saved record.".into());
+        }
     }
-
-    let hint = if !state.configured_clients.is_empty() && state.verified_client.is_none() {
-        "Listening for first query…   Enter / Esc  Finish later".to_string()
+    let hint = if !state.configured_clients.is_empty() && !fully_verified {
+        "Listening for test record…   Enter / Esc  Finish later".to_string()
     } else {
         "Enter / Esc  Done".to_string()
     };
@@ -1047,6 +1142,32 @@ mod tests {
     }
 
     #[test]
+    fn only_this_runs_marker_from_a_selected_client_verifies_recall() {
+        let test = SetupTest {
+            marker: "CapyCheck 75316482".into(),
+            started: 100,
+        };
+        let clients = vec!["codex".to_string()];
+        let mut entry:McpAuditEntry=serde_json::from_value(json!({
+            "ts":101,"client":"codex","tool":"query_sessions","ok":true,
+            "status":"returned","returned":[{"session_id":7,"app":"Terminal","kind":"snippet","setup_tag":setup_tag(&test.marker)}]
+        })).unwrap();
+        assert!(test.returned_by(&entry, &[7], &clients));
+        assert!(!test.returned_by(&entry, &[6], &clients));
+        assert!(!test.returned_by(&entry, &[7], &["cursor".to_string()]));
+        entry.ts = 99;
+        assert!(!test.returned_by(&entry, &[7], &clients));
+        entry.ts = 101;
+        entry.status = Some("ambiguous".into());
+        assert!(!test.returned_by(&entry, &[7], &clients));
+        entry.status = Some("returned".into());
+        entry.returned.as_mut().unwrap()[0].setup_tag = setup_tag("CapyCheck 12345678");
+        assert!(!test.returned_by(&entry, &[7], &clients));
+        entry.returned = Some(Vec::new());
+        assert!(!test.returned_by(&entry, &[7], &clients));
+    }
+
+    #[test]
     fn setup_readiness_distinguishes_unverified_from_verified() {
         let ui = Theme::plain();
         let pending = SetupReadiness {
@@ -1059,26 +1180,43 @@ mod tests {
             configured_clients: vec![("codex".into(), "Codex".into())],
             connected_client: None,
             verified_client: None,
+            test: SetupTest::new().unwrap(),
+            saved: false,
+            returned: false,
+            paused: false,
         };
         let (lines, hint) = render_setup_readiness(&ui, &pending);
         let text = lines.join("\n");
         assert!(text.contains("Almost done"));
         assert!(text.contains("waiting for first window switch"));
         assert!(text.contains("Not verified yet"));
-        assert!(text.contains("Restart Codex"));
-        assert!(hint.contains("Listening for first query"));
+        assert!(text.contains("Waiting for this code"));
+        assert!(!text.contains("Ask:"));
+        assert!(hint.contains("Listening for test record"));
+        let saved = SetupReadiness {
+            saved: true,
+            ..pending.clone()
+        };
+        let (lines, _) = render_setup_readiness(&ui, &saved);
+        assert!(lines.join("\n").contains("Restart Codex"));
 
         let verified = SetupReadiness {
             session_count: 3,
             connected_client: Some("codex".into()),
             verified_client: Some(("codex".into(), "get_timeline_overview".into())),
-            ..pending
+            ..saved
+        };
+        let (lines, _) = render_setup_readiness(&ui, &verified);
+        assert!(!lines.join("\n").contains("Setup complete"));
+        let verified = SetupReadiness {
+            returned: true,
+            ..verified
         };
         let (lines, hint) = render_setup_readiness(&ui, &verified);
         let text = lines.join("\n");
         assert!(text.contains("Setup complete"));
         assert!(text.contains("3 sessions saved"));
-        assert!(text.contains("Verified · codex called get_timeline_overview"));
+        assert!(text.contains("codex called get_timeline_overview"));
         assert_eq!(hint, "Enter / Esc  Done");
     }
 }

@@ -7,6 +7,8 @@ const WECHAT_BUNDLE: &str = "com.tencent.xinwechat";
 fn source_aliases(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match name {
         "wechat" | "微信" => (WECHAT_BUNDLE, "", ""),
+        "飞书" => ("feishu", "", ""),
+        "feishu" => ("飞书", "", ""),
         "claude" => ("claude code", "https://claude.ai/%", "claude code"),
         "claude-code" | "claude code" => ("claude code", "", "claude code"),
         "claude-desktop" => ("claude", "", ""),
@@ -54,6 +56,43 @@ impl CapyDb {
         window_minutes: impl Into<Option<u32>>,
         now_ts: i64,
     ) -> Result<ResumeBundle> {
+        self.resume_app_scope(
+            source,
+            topic,
+            since,
+            window_minutes.into(),
+            now_ts,
+            resume::Scope::App,
+        )
+    }
+
+    pub(crate) fn resume_from_mcp(
+        &self,
+        source: &str,
+        topic: &str,
+        since: i64,
+        window_minutes: Option<u32>,
+        now_ts: i64,
+    ) -> Result<ResumeBundle> {
+        self.resume_app_scope(
+            source,
+            topic,
+            since,
+            window_minutes,
+            now_ts,
+            resume::Scope::AgentApp,
+        )
+    }
+
+    fn resume_app_scope(
+        &self,
+        source: &str,
+        topic: &str,
+        since: i64,
+        window_minutes: Option<u32>,
+        now_ts: i64,
+        scope: resume::Scope<'_>,
+    ) -> Result<ResumeBundle> {
         let source = source.trim();
         let topic = topic.trim();
         anyhow::ensure!(
@@ -81,6 +120,13 @@ impl CapyDb {
         } else {
             ""
         };
+        // Remove known 1–2 second switches before LIMIT so a burst of
+        // accidental switches cannot displace a sustained visit.
+        let dwell = if topic.is_empty() {
+            "AND (ended_at=started_at OR ended_at-started_at>=3)"
+        } else {
+            ""
+        };
         let sql = format!(
             "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
                     context_anchor, content, token_estimate, started_at, ended_at
@@ -94,7 +140,7 @@ impl CapyDb {
                      AND instr(lower(window_title),?6)>0))
                AND (?7='' OR instr(lower(window_title),?7)>0 OR instr(lower(content),?7)>0
                     OR instr(lower(context_anchor),?7)>0 OR instr(lower(url),?7)>0)
-             {candidates} ORDER BY ended_at DESC, id DESC LIMIT 8"
+             {dwell} {candidates} ORDER BY ended_at DESC, id DESC LIMIT 8"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let base = params![
@@ -115,33 +161,20 @@ impl CapyDb {
             .query_map(args.as_slice(), map_session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        if let Some(last) = rows.first() {
-            let same_thread = |s: &SessionRecord| {
-                s.id == last.id
-                    || (s.app_bundle_id == last.app_bundle_id
-                        && s.window_title == last.window_title
-                        && s.url == last.url
-                        && s.context_anchor == last.context_anchor
-                        && (s.url.is_some()
-                            || s.window_title
-                                .as_deref()
-                                .is_some_and(|t| !t.trim().is_empty())))
-            };
-            rows = rows.iter().filter(|s| same_thread(s)).cloned().collect();
+        // A single capture has no measured dwell time. Keep snapshot-only
+        // histories searchable, but prefer a sustained visit over a switch.
+        if topic.is_empty() {
+            let measured = rows.iter().any(|s| s.ended_at - s.started_at >= 3);
+            rows.retain(|s| {
+                s.ended_at - s.started_at >= 3 || (!measured && s.ended_at == s.started_at)
+            });
         }
         let label = if topic.is_empty() {
             format!("Latest from {source}")
         } else {
             format!("{topic} · {source}")
         };
-        self.build_resume_bundle(
-            &label,
-            topic,
-            rows,
-            window_minutes.into(),
-            since..=now_ts,
-            true,
-        )
+        self.build_resume_bundle(&label, topic, rows, window_minutes, since..=now_ts, scope)
     }
 }
 
@@ -543,6 +576,28 @@ pub(super) fn project(anchor: &str) -> Option<(&str, &str)> {
     (matches!(kind, "git" | "project") && !name.trim().is_empty()).then_some((kind, name))
 }
 
+// A verified repository name can disambiguate a prefix in another
+// repository. Leave unlabelled candidates to the normal conflict checks.
+pub(super) fn prefer_exact_project<T>(
+    rows: &mut Vec<T>,
+    topic: &str,
+    session: impl Fn(&T) -> &SessionRecord,
+) {
+    if topic.is_empty() {
+        return;
+    }
+    let matches = |row: &T| {
+        session(row)
+            .context_anchor
+            .as_deref()
+            .and_then(project)
+            .map(|(_, name)| name.eq_ignore_ascii_case(topic))
+    };
+    if rows.iter().any(|row| matches(row) == Some(true)) {
+        rows.retain(|row| matches(row) != Some(false));
+    }
+}
+
 // Only use OCR to narrow matches. Identical labels alone neither expand
 // the time window nor establish membership in a repository.
 fn github_repo(anchor: &str) -> Option<(&str, &str)> {
@@ -583,6 +638,12 @@ pub(super) struct Link {
     confirmed: bool,
     files: Vec<String>,
     implicit: bool,
+}
+
+impl Link {
+    pub(super) fn has_project_or_file(&self) -> bool {
+        self.confirmed || !self.files.is_empty()
+    }
 }
 
 fn terminal(s: &SessionRecord) -> bool {
@@ -788,8 +849,31 @@ fn other_window(
         .any(|domain| host.contains(domain))
 }
 
-fn is_chat(s: &SessionRecord) -> bool {
-    s.context_anchor
+pub(super) fn assistant(s: &SessionRecord) -> bool {
+    matches!(
+        web_host(s.url.as_deref()).as_deref(),
+        Some("chatgpt.com" | "claude.ai" | "chat.openai.com" | "gemini.google.com")
+    ) || matches!(
+        s.app_name.to_ascii_lowercase().as_str(),
+        "chatgpt" | "claude" | "codex" | "claude code"
+    )
+}
+
+pub(super) fn is_chat(s: &SessionRecord) -> bool {
+    matches!(
+        web_host(s.url.as_deref()).as_deref(),
+        Some(
+            "web.whatsapp.com"
+                | "web.telegram.org"
+                | "app.slack.com"
+                | "messages.google.com"
+                | "mail.google.com"
+                | "outlook.live.com"
+                | "web.wechat.com"
+                | "web.wechatapp.com"
+        )
+    ) || s
+        .context_anchor
         .as_deref()
         .is_some_and(|a| a.starts_with("chat:"))
         || matches!(

@@ -1033,3 +1033,65 @@ fn chat_layouts_separate_conversations_before_indexing_and_preserve_frame_ocr() 
     }
     Ok(())
 }
+
+#[test]
+fn static_confirmation_survives_switch_without_extra_content_or_frames() -> Result<()> {
+    for mode in [CaptureMode::Full, CaptureMode::Balanced, CaptureMode::Lite] {
+        let (_tmp, mut e) = engine(mode)?;
+        e.provider.app = Some("ChatGPT");
+        e.provider.text = "FINAL separate grants per client".into();
+        e.provider.static_after_first = true;
+        e.provider.visible = Some(e.provider.text.clone());
+        let t = Local::now();
+        e.tick(t)?;
+        for offset in [3, 6, 10] {
+            assert_eq!(
+                e.tick(t + Duration::seconds(offset))?,
+                TickOutcome::SkippedStaticDiff
+            );
+        }
+        e.provider.app = Some("Codex");
+        e.provider.static_after_first = false;
+        e.provider.text = "ECHO implement the last decision".into();
+        e.provider.visible = Some(e.provider.text.clone());
+        e.tick(t + Duration::seconds(13))?;
+        let saved = e.db.read_session_detail(1)?.unwrap();
+        assert_eq!(
+            saved.session.ended_at - saved.session.started_at,
+            10,
+            "{mode:?}"
+        );
+        assert_eq!(saved.session.content.matches("FINAL").count(), 1);
+        assert_eq!(saved.frames.len(), usize::from(mode == CaptureMode::Full));
+        let bundle =
+            e.db.resume_recent_focus(None, 10, Some("codex-mcp-client"), t.timestamp() + 14)?;
+        assert_eq!(bundle.status(), "resolved");
+        assert_eq!(bundle.primary_sessions[0].id, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn unverified_time_cannot_turn_a_glance_into_a_task() -> Result<()> {
+    for mode in [CaptureMode::Full, CaptureMode::Lite] {
+        for exit in ["idle", "privacy", "changed"] {
+            let (_tmp, mut e) = engine(mode)?;
+            e.provider.static_after_first = true;
+            e.provider.visible = Some("PRIVATE transient text".into());
+            let t = Local::now();
+            e.tick(t)?;
+            e.tick(t + Duration::seconds(2))?;
+            e.provider.idle = exit == "idle";
+            e.provider.denied = exit == "privacy";
+            e.provider.changed = exit == "changed";
+            e.tick(t + Duration::seconds(12))?;
+            e.flush_to_db(t.timestamp() + 45)?;
+            let saved = e.db.read_session_detail(1)?.unwrap();
+            assert!(saved.session.ended_at <= t.timestamp() + 2);
+            let bundle =
+                e.db.resume_recent_focus(None, 10, None, t.timestamp() + 45)?;
+            assert_eq!(bundle.status(), "not_found");
+        }
+    }
+    Ok(())
+}

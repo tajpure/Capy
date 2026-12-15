@@ -626,6 +626,7 @@ struct ActiveBuffer {
     char_count: usize,
     started_at: i64,
     last_updated_at: i64,
+    last_static_at: Option<i64>,
     frames: Vec<NewFrame>,
 }
 
@@ -740,12 +741,14 @@ impl CleaningPipeline {
             char_count: 0,
             started_at: now_ts,
             last_updated_at: now_ts,
+            last_static_at: None,
             frames: Vec::new(),
         });
 
         buf.dirty_since
             .get_or_insert_with(|| (now_ts, std::time::Instant::now()));
         buf.last_updated_at = now_ts;
+        buf.last_static_at = None;
         if buf.window_title.is_none() && window_title.is_some() {
             buf.window_title = window_title.map(|s| s.to_string());
         }
@@ -767,6 +770,30 @@ impl CleaningPipeline {
         }
 
         flushed
+    }
+
+    // Unchanged observations prove dwell, but must not continually dirty
+    // checkpoints or reset the quiet-screen timer.
+    pub(crate) fn observe_static(&mut self, at: i64) {
+        if let Some(buf) = &mut self.active {
+            buf.last_static_at = Some(at.min(buf.started_at.saturating_add(L4_MAX_DURATION_SECS)));
+        }
+    }
+
+    // Commit the last verified observation once when leaving this window.
+    // Never extend a visit to the time of a flush, lock or later window.
+    pub(crate) fn finish_visit(&mut self) {
+        if let Some(buf) = &mut self.active {
+            if let Some(at) = buf
+                .last_static_at
+                .take()
+                .filter(|&at| at > buf.last_updated_at)
+            {
+                buf.last_updated_at = at;
+                buf.dirty_since
+                    .get_or_insert_with(|| (at, std::time::Instant::now()));
+            }
+        }
     }
 
     /// Trigger 4: Flush active buffer on user idle, lock screen, privacy circuit-breaker, or shutdown.

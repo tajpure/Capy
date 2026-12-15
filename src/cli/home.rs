@@ -320,6 +320,17 @@ fn history(id: &str, paths: &CapyPaths, ui: &Theme) -> Result<()> {
                     excerpt: row.excerpt.replace('\n', " · "),
                 });
             }
+            for candidate in bundle.candidates {
+                rows.push(HistoryRow {
+                    label: format!(
+                        "Choose task · {} · {}",
+                        stamp(candidate.started_at),
+                        candidate.app
+                    ),
+                    excerpt: format!("Review session #{} before continuing", candidate.session_id),
+                    ids: vec![candidate.session_id],
+                });
+            }
             for conflict in bundle.conflicts {
                 rows.push(HistoryRow {
                     label: format!("Verify project · {}", conflict.file),

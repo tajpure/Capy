@@ -150,7 +150,11 @@ pub(super) fn run() -> Result<()> {
             session,
             json,
         } => cmd_pin(&paths, note.as_deref(), session, json),
-        Commands::Audit { limit, json } => cmd_audit(&paths, limit, json),
+        Commands::Audit {
+            limit,
+            json,
+            details,
+        } => cmd_audit(&paths, limit, json, details),
         Commands::Mode(args) => config::mode::run(&paths, args),
         Commands::Config { action } => cmd_config(&paths, action),
         Commands::ShuttleExport { action } => cmd_shuttle_export(&paths, action),

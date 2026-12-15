@@ -38,6 +38,7 @@ jobs:
           swiftc -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library swift-bridge/CapyMacOS.swift tests/CaptureDiff.swift -o target/capture-diff
           cargo build --locked --bin capy
           python3 tests/vision_handoff.py target/capture-diff target/debug/capy
+          python3 tests/setup_interactive.py
 
       - name: Check Shuttle OCR reading layout
         run: bash macos-shuttle/build_shuttle.sh --test-reading

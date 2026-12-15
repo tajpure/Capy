@@ -42,12 +42,18 @@ pub(super) fn day(db: &CapyDb, date: &str) -> Result<ToolOutput, String> {
         })
         .collect();
     let (capture_status, last_captured_at) = capture_health(db);
-    Ok(structured(json!({
+    let mut output = structured(json!({
         "view": "timeline", "scope": "day", "date": overview.date,
         "total_sessions": overview.total_sessions, "sessions": sessions,
-        "capture_status": capture_status,
+        "history_access": "allowed", "capture_status": capture_status,
         "last_captured_at": last_captured_at.map(fmt_ts),
-    })))
+    }));
+    for item in &overview.items {
+        output
+            .receipt
+            .add(item.session_ids[0], &item.app_name, "metadata");
+    }
+    Ok(output)
 }
 
 pub(super) fn detail(
@@ -80,7 +86,7 @@ pub(super) fn detail(
         "end_local": fmt_ts(session.ended_at),
         "shuttle_url": format!("capy://session/{}", session.id),
         "frame_count": detail.frames.len(),
-        "capture_status": capture_status,
+        "history_access": "allowed", "capture_status": capture_status,
         "last_captured_at": last_captured_at.map(fmt_ts),
     });
     let mut images = detail.frames.as_slice();
@@ -101,7 +107,11 @@ pub(super) fn detail(
                     })
                     .collect(),
             );
-            return Ok(structured(data));
+            let mut output = structured(data);
+            output
+                .receipt
+                .add(session.id, &session.app_name, "timeline");
+            return Ok(output);
         }
         Some("raw") => {
             let redacted = redact_secrets(&session.content);
@@ -177,7 +187,25 @@ pub(super) fn detail(
     if !times.is_empty() {
         data["attached_image_times"] = json!(times);
     }
+    let kind = if data["text"] == "" || data["blocks"].as_array().is_some_and(Vec::is_empty) {
+        "metadata"
+    } else {
+        view.unwrap_or("text")
+    };
     let mut output = structured(data);
+    let data = output.structured.as_ref().unwrap();
+    let body = data["text"].as_str().map(str::to_owned).unwrap_or_else(|| {
+        data["blocks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    output
+        .receipt
+        .add_text(session.id, &session.app_name, kind, &body);
     output.content.extend(attachments);
     Ok(output)
 }

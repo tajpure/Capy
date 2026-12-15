@@ -82,7 +82,7 @@ fn codex_can_discover_tools_before_unlock_and_retry_in_the_same_process() {
         window_title: None,
         url: None,
         context_anchor: None,
-        content: "capy_read_probe".into(),
+        content: "capy_read_probe\nCapyCheck 75316482".into(),
         token_estimate: 3,
         started_at: now - 10,
         ended_at: now,
@@ -110,6 +110,36 @@ fn codex_can_discover_tools_before_unlock_and_retry_in_the_same_process() {
         json!({"name":"resume_context","arguments":{"topic":"capy_read_probe"}}),
     );
     assert_eq!(resume["isError"], false, "{resume}");
+    assert_eq!(resume["structuredContent"]["history_access"], "allowed");
+    assert_eq!(resume["structuredContent"]["capture_status"], "paused");
+    for r in [&search, &detail, &resume] {
+        assert!(r["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("history_access=allowed"));
+    }
+    let entries = capy::mcp::read_mcp_audit(&path, 3);
+    for e in entries {
+        let row = &e.returned.as_ref().unwrap()[0];
+        assert_eq!(row.session_id, id);
+        assert_eq!(row.setup_tag, capy::mcp::setup_tag("CapyCheck 75316482"));
+    }
+    let r = rpc(
+        9,
+        "tools/call",
+        json!({"name":"query_sessions","arguments":{"query":"CapyCheck","time_range":"15m"}}),
+    );
+    assert!(r.to_string().contains("75316482"));
+    let log = fs::read_to_string(capy::mcp::audit_log_path(&path)).unwrap();
+    assert!(
+        !log.contains("75316482") && !log.contains("CapyCheck") && !log.contains("capy_read_probe")
+    );
+    // Simulate the daemon's PID lock without starting capture. Blocking
+    // history must remain effective even if the collector looks active.
+    let pid_path = data.join("capyd.pid");
+    let mut pid = fs::File::create(&pid_path).unwrap();
+    writeln!(pid, "{}", std::process::id()).unwrap();
+    pid.lock().unwrap();
     // An existing client must observe a pause without restarting or regranting.
     for (action, blocked) in [("pause", true), ("pause", true), ("resume", false)] {
         let out = Command::new(env!("CARGO_BIN_EXE_capy"))
@@ -133,8 +163,12 @@ fn codex_can_discover_tools_before_unlock_and_retry_in_the_same_process() {
             assert_eq!(result["isError"], blocked);
             if blocked {
                 assert!(!result.to_string().contains("capy_read_probe"));
+                assert!(!result.to_string().contains("allowed"));
+                assert!(result.get("structuredContent").is_none());
             } else if name == "resume_context" {
                 assert!(result.to_string().contains("capy_read_probe"));
+                assert_eq!(result["structuredContent"]["history_access"], "allowed");
+                assert_eq!(result["structuredContent"]["capture_status"], "active");
             }
         }
     }

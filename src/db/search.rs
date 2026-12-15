@@ -17,13 +17,33 @@ impl CapyDb {
         limit: usize,
         snippet_chars: usize,
     ) -> Result<Vec<SearchHit>> {
+        self.search_in_scope(
+            query,
+            since_ts.unwrap_or(0),
+            app_filter,
+            limit,
+            snippet_chars,
+            None,
+        )
+    }
+
+    /// An MCP search should not disclose partial matches alongside exact
+    /// results. Apply the calendar cutoff before choosing which tier to send.
+    pub(crate) fn search_in_scope(
+        &self,
+        query: &str,
+        since_val: i64,
+        app_filter: Option<&str>,
+        limit: usize,
+        snippet_chars: usize,
+        exact_before: Option<i64>,
+    ) -> Result<Vec<SearchHit>> {
         // Invalid input must never turn into the empty, unfiltered search.
         if query.contains('\0') {
             return Ok(Vec::new());
         }
         let cleaned_query: String = query.trim().chars().take(512).collect();
         let trimmed = cleaned_query.trim();
-        let since_val = since_ts.unwrap_or(0);
         let app_like = app_filter
             .map(|a| a.trim().to_lowercase())
             .filter(|a| !a.is_empty())
@@ -31,15 +51,16 @@ impl CapyDb {
         let cap_limit = limit.clamp(1, 200);
 
         if trimmed.is_empty() {
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare(&format!(
                 "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
                         context_anchor, content, token_estimate, started_at, ended_at
-                 FROM sessions
+                 FROM sessions s
                  WHERE ended_at >= ?1
-                   AND (?2 IS NULL OR lower(app_name) LIKE ?2 ESCAPE '\\' OR lower(app_bundle_id) LIKE ?2 ESCAPE '\\')
+                   AND {}
                  ORDER BY started_at DESC
                  LIMIT ?3",
-            )?;
+                search_app_predicate(app_like.as_deref())
+            ))?;
             let mapped = stmt.query_map(
                 params![since_val, app_like, cap_limit as i64],
                 map_session_row,
@@ -146,6 +167,13 @@ impl CapyDb {
             )?;
         }
 
+        if let Some(end) = exact_before {
+            scored.retain(|(_, _, s)| s.started_at < end);
+            handoff::prefer_exact_project(&mut scored, trimmed, |(_, _, s)| s);
+            if scored.iter().any(|(exact, _, _)| *exact) {
+                scored.retain(|(exact, _, _)| *exact);
+            }
+        }
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.total_cmp(&a.1))
@@ -485,15 +513,16 @@ impl CapyDb {
         since_val: i64,
         app_like: Option<&str>,
     ) -> Result<Vec<(bool, f64, SessionRecord)>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT id, source_type, app_bundle_id, app_name, window_title, url,
                     context_anchor, content, token_estimate, started_at, ended_at
-             FROM sessions
+             FROM sessions s
              WHERE ended_at >= ?1
-               AND (?2 IS NULL OR lower(app_name) LIKE ?2 ESCAPE '\\' OR lower(app_bundle_id) LIKE ?2 ESCAPE '\\')
+               AND {}
              ORDER BY ended_at DESC, id DESC
              LIMIT 120",
-        )?;
+            search_app_predicate(app_like)
+        ))?;
         let rows = stmt
             .query_map(params![since_val, app_like], map_session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;

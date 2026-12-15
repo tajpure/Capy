@@ -270,6 +270,9 @@ pub(super) enum Commands {
     },
     /// View lightweight local audit log of recent MCP client reads
     Audit {
+        /// List returned session IDs, source apps and content types without opening history
+        #[arg(long)]
+        details: bool,
         /// Maximum audit entries to display (default: 30)
         #[arg(long, default_value_t = 30)]
         limit: usize,

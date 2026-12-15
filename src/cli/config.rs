@@ -229,6 +229,40 @@ fn cmd_config_edit(paths: &CapyPaths) -> Result<()> {
 mod interactive;
 pub(super) mod mode;
 use interactive::{cmd_config_interactive, interactive_select_system_apps};
+pub(super) fn pick_setup_apps(ui: &Theme, cfg: &mut CapyConfig) -> Result<bool> {
+    let _menu = capy::ui::MenuSession::enter()?;
+    let items = [
+        capy::ui::SelectMenuItem {
+            id: "keep",
+            label: "Keep current filters".into(),
+            value: "All except exclusions".into(),
+        },
+        capy::ui::SelectMenuItem {
+            id: "select",
+            label: "Only selected apps".into(),
+            value: "Choose apps".into(),
+        },
+    ];
+    ui.open_page("Set up  /  Which apps can be recorded?")?;
+    match ui.prompt_select_menu(&items, 0, "↑↓ Move  Enter Select  Esc Cancel")? {
+        Some(0) => Ok(true),
+        Some(1) => {
+            let picked = interactive_select_system_apps(
+                ui,
+                "Select work apps",
+                "Space toggles an app · Enter accepts",
+                &mut cfg.allow_apps,
+            )?;
+            if !picked || cfg.allow_apps.is_empty() {
+                println!("No apps selected. Setup cancelled without starting capture.");
+                return Ok(false);
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 pub(super) fn cmd_config(paths: &CapyPaths, action: Option<ConfigAction>) -> Result<()> {
     match action {
         None if io::stdin().is_terminal() && io::stdout().is_terminal() => {

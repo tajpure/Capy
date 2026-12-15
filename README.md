@@ -4,7 +4,7 @@
 
 <h1 align="center">Capy</h1>
 
-<p align="center"><strong>Sync the context you see to your AI.</strong></p>
+<p align="center"><strong>Your memory. Any AI.</strong></p>
 <p align="center">
   <a href="https://github.com/tajpure/capy/releases"><img src="./assets/badges/releases.svg" alt="GitHub Releases" /></a>
   <img src="./assets/badges/macos.svg" alt="macOS 14 or later" />
@@ -15,11 +15,13 @@
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-Capy connects the chats, web pages, terminal output and other apps you’ve seen across your Mac, syncing your human-perspective working context to any AI agent on demand:
+**Switch windows and pick up where you left off.** Capy saves visible work on your Mac so connected AI assistants can find relevant context on demand.
 
-- Discuss a change in Slack, check the Linear issue, then ask Claude Code to implement it without copying and pasting
-- Check an error in the browser and a test run in Terminal, then let Codex pull both clues on its own
-- Forget where you saw a config value days ago—search and scrub straight to the frame in Shuttle
+- Discuss a design in ChatGPT, then ask Codex to implement the permissions plan you just agreed on.
+- Confirm a requirement in Slack or Linear and let Claude Code continue from there.
+- Ask your assistant to compare a browser error with the test output you just saw in Terminal.
+
+Capy can only retrieve content it captured and saved. When several tasks could match, the assistant can ask you to choose. For ChatGPT in a browser, Capy needs a recognizable page URL.
 
 ![Claude Code uses Capy to pull shipping rules from Slack and Linear, update shipping.js, and verify that shipping costs $5 below $50 and is free at $50 or more](./assets/demo-chat-to-claude-en.gif)
 
@@ -38,6 +40,68 @@ The browser returned 413, but the test in Terminal expected 200. Codex uses Capy
 Select the date in Shuttle and search for `timeout`. Scrub back from `local.toml` to `staging.toml`. The saved screen and the OCR text both show `timeout_ms = 15000`, a 15-second timeout.
 
 ![Shuttle filters the timeline by date and keyword, then shows the 15-second timeout in staging.toml alongside the extracted text](./assets/demo-shuttle-search-en.gif)
+
+</details>
+
+## Before you install
+
+- **Chats may be recorded.** Capy captures eligible foreground windows. Limit capture to selected work apps during setup or with `capy config allow`. Allowing a browser can include personal tabs. Filters affect new captures only.
+- **History is encrypted locally.** Capy sends no telemetry. Full keeps screenshots for seven days by default. Balanced saves no new screenshots and still needs Screen Recording. Text has no automatic expiry by default. Older long records may be shortened.
+- **Connected assistants can query history.** Results may include full session text. Clients may forward results to model providers. MCP screenshot sharing is off by default. Automatic recall attempts to filter unrelated chats. Authorized clients can still search or read specific saved sessions.
+- **Stay in control.** Run `capy privacy pause` to block AI queries, `capy stop` to stop new capture, or `capy audit --details` to review returned records. Preview deletion of the latest 15 minutes with `capy clean --last 15m --dry-run` and review the scope before removing history.
+
+## Quick start
+
+Requires an Apple Silicon Mac running macOS 14 or later.
+
+```sh
+brew install tajpure/tap/capy
+capy setup
+```
+
+1. Choose a capture mode and which apps to record. Review the settings, confirm capture, then grant Screen Recording and Accessibility when prompted.
+2. Select AI clients with Space and save with Enter. Keep the `CapyCheck` code visible until setup confirms it has been saved.
+3. Restart a connected client, open a new chat and ask “Use Capy to find the number after CapyCheck on my latest setup screen.” Compare the answer with the code.
+
+If Terminal is excluded, type the test line in an allowed app. Lite requires TextEdit. Press Esc to skip. If your installed version has no test code, use the manual check below. The optional [Agent Skill](./skills/capy/SKILL.md) guides assistants to look up references to other windows.
+
+<details>
+<summary>Install script</summary>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
+```
+
+The package includes the `capy` CLI, background capture and MCP services, a menu bar app and the Shuttle viewer. The script installs to `~/.local/bin` by default. If your shell cannot find `capy`, run `export PATH="$HOME/.local/bin:$PATH"`.
+
+</details>
+
+<details>
+<summary>Offline setup bundle and building from source</summary>
+
+- **Offline setup bundle.** Download the file ending in `-setup.zip` from [GitHub Releases](https://github.com/tajpure/capy/releases), unzip it and open `Capy/Install.command`. The setup wizard starts automatically after installation.
+- **Build from source** (requires stable Rust, Xcode Command Line Tools and macOS 14+ SDK):
+
+```sh
+cargo build --release --locked --bins
+export PATH="$PWD/target/release:$PATH"
+bash macos-shuttle/build_shuttle.sh
+```
+
+</details>
+
+<details>
+<summary>Manual verification and troubleshooting</summary>
+
+`verified` means the client successfully called a tool. “Test record returned” means Capy returned this setup code to the client. Check the assistant’s answer separately.
+
+1. Run `capy status` to confirm the daemon is running and check the capture mode and macOS permissions.
+2. In a new TextEdit document, type `CapyCheck` followed by a harmless word of your choice. Keep the window in front for a few seconds. Switch to Terminal and run `capy search "CapyCheck" --last 15m`. Look for the TextEdit document in the results.
+3. Start a new chat in a connected client and ask “Use Capy to find the word I typed after CapyCheck in TextEdit.” Check the answer, then run `capy agents` and look for `verified` next to the client. Run `capy audit --limit 5` to inspect recent tool calls.
+
+If local search works but the assistant cannot find the document, run `capy doctor` (or `capy doctor --json`). It checks for multiple installations, compares enabled MCP commands, versions and data directories with the daemon, and checks whether AI queries are paused. It never runs commands from client configs or prompts for a password. The silent database check runs as the CLI. A separate MCP executable can have different Keychain access, so the report also shows any recorded MCP denial until a tool succeeds.
+
+MCP ships with Capy. If a client points to a development build or a version-specific Homebrew path, run `capy agents --snippet` from the installation you intend to keep. Include the same `--data-dir` and `--config` overrides if applicable. Update the client's Capy command and arguments, keeping your tool permissions. New Homebrew connections use the stable `opt` link when it points to the same executable. Reconnect the client after upgrades to load the new server. Doctor leaves client configurations unchanged.
 
 </details>
 
@@ -70,64 +134,9 @@ Capy queries saved records only. Full mode supports screenshot replay, Balanced 
 
 </details>
 
-## Quick start
+## Usage
 
-Requires an Apple Silicon Mac running macOS 14 or later.
-
-### 1. Install
-
-**Option 1: Homebrew**
-
-```sh
-brew install tajpure/tap/capy
-```
-
-**Option 2: Install script**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/tajpure/capy/main/scripts/install.sh | sh
-```
-
-The package includes the `capy` CLI, background capture and MCP services, a menu bar app and the Shuttle viewer. The script installs to `~/.local/bin` by default. If your shell cannot find `capy`, run `export PATH="$HOME/.local/bin:$PATH"`.
-
-<details>
-<summary>Offline setup bundle and building from source</summary>
-
-- **Offline setup bundle.** Download the file ending in `-setup.zip` from [GitHub Releases](https://github.com/tajpure/capy/releases), unzip it and open `Capy/Install.command`. The setup wizard starts automatically after installation.
-- **Build from source** (requires stable Rust, Xcode Command Line Tools and macOS 14+ SDK):
-
-```sh
-cargo build --release --locked --bins
-export PATH="$PWD/target/release:$PATH"
-bash macos-shuttle/build_shuttle.sh
-```
-
-</details>
-
-### 2. First-time setup
-
-```sh
-capy setup
-```
-
-The wizard walks through three steps:
-1. **Review mode and retention.** New installs use Full mode (7-day local screenshot retention). To keep text without screenshots, run `capy mode balanced` before setup, or use `capy mode` to switch between Full, Balanced and Lite. Run `capy setup --preview` to inspect settings without making changes.
-2. **Grant permissions and start capture.** Allow Screen Recording and Accessibility when prompted by macOS.
-3. **Authorize AI assistants.** Toggle clients with Space, press Enter to save, then restart the selected clients and open a new conversation. Connected clients may send retrieved content to their model providers.
-
-### 3. Verify capture and AI access
-
-1. Run `capy status` to confirm the daemon is running and check the capture mode and macOS permissions.
-2. In a new TextEdit document, type `CapyCheck` followed by a harmless word of your choice. Keep the window in front for a few seconds. Switch to Terminal and run `capy search "CapyCheck" --last 15m`. Look for the TextEdit document in the results.
-3. Start a new chat in a connected client and ask “Use Capy to find the word I typed after CapyCheck in TextEdit.” Check the answer, then run `capy agents` and look for `verified` next to the client. Run `capy audit --limit 5` to inspect recent tool calls.
-
-If local search works but the assistant cannot find the document, run `capy doctor` (or `capy doctor --json`). It checks for multiple installations, compares enabled MCP commands, versions and data directories with the daemon, and checks whether AI queries are paused. It never runs commands from client configs or prompts for a password. The silent database check runs as the CLI. A separate MCP executable can have different Keychain access, so the report also shows any recorded MCP denial until a tool succeeds.
-
-MCP ships with Capy. If a client points to a development build or a version-specific Homebrew path, run `capy agents --snippet` from the installation you intend to keep. Include the same `--data-dir` and `--config` overrides if applicable. Update the client's Capy command and arguments, keeping your tool permissions. New Homebrew connections use the stable `opt` link when it points to the same executable. Reconnect the client after upgrades to load the new server. Doctor leaves client configurations unchanged.
-
-### 4. Usage
-
-#### Call Capy from your AI assistant
+### Call Capy from your AI assistant
 
 In an authorized client such as Claude Code, Codex or Cursor, ask your assistant to use Capy to find a recent chat, web page or terminal output without copying and pasting.
 
@@ -152,7 +161,7 @@ npx skills add tajpure/capy
 
 You can also copy [skills/capy/SKILL.md](./skills/capy/SKILL.md) into your client’s skills folder manually, or paste its rules into `CLAUDE.md` / `AGENTS.md`.
 
-#### Interactive Home (`capy`)
+### Interactive Home (`capy`)
 
 Run `capy` with no arguments to open the interactive Home menu. Start or stop capture, manage AI agent access, search history, launch Shuttle, inspect status and adjust privacy or retention settings (navigate with arrow keys or press `1–9`):
 
@@ -162,7 +171,7 @@ capy
 
 ![Capy interactive Home](./assets/demo-home.png)
 
-#### Resume recent context (`capy resume`)
+### Resume recent context (`capy resume`)
 
 Gather the latest matching session by app name or topic along with related cross-window records, then inspect the full text with `capy read <id>`:
 
@@ -172,7 +181,7 @@ capy resume --from "Google Chrome" Shuttle
 
 ![Capy resuming the Shuttle guide in Chrome with a related terminal command](./assets/demo-resume.png)
 
-#### Search across apps (`capy search`)
+### Search across apps (`capy search`)
 
 Search saved local history by keyword, app or time range with highlighted snippets, window titles and URLs:
 
@@ -182,7 +191,7 @@ capy search "Shuttle"
 
 ![Capy search results for Shuttle in Chrome and Alacritty](./assets/demo-search.png)
 
-#### Replay and inspect in Shuttle (`capy shuttle`)
+### Replay and inspect in Shuttle (`capy shuttle`)
 
 Run `capy shuttle` to scrub saved snapshots across apps by date, color-coded app ribbon or keyword, and copy reflowed OCR text from the inspector panel:
 
@@ -192,7 +201,7 @@ capy shuttle
 
 ![Capy Shuttle timeline playback and OCR inspector](./assets/shuttle-preview.png)
 
-#### Privacy and access control (`capy privacy`)
+### Privacy and access control (`capy privacy`)
 
 Run `capy privacy` to check the current state. **Optional actions** lists commands you can run separately. **Read-only commands** shows how to inspect settings, count records or preview cleanup.
 
@@ -215,7 +224,7 @@ Run `capy privacy` to check the current state. **Optional actions** lists comman
 
 | Tool | What it does |
 | --- | --- |
-| `resume_context` | Recalls recent work with no arguments, or narrows the search to an app or topic |
+| `resume_context` | Recalls recent work. Pass an app or topic, or use `target_kind` for a decision, error, article or work group chat |
 | `query_sessions` | Searches by keyword, app or time range. Omit the keyword to browse the timeline |
 | `read_session` | Reads session text, a timeline or a specific frame by ID. Supports pagination and batches of up to five sessions |
 

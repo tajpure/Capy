@@ -450,6 +450,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                     let hash = crate::pipeline::fx_hash(&text);
                     if self.last_visible.replace(hash) == Some(hash) {
                         self.stable_text = self.stable_text.saturating_add(1);
+                        self.pipeline.observe_static(now_ts);
                         return Ok(TickOutcome::SkippedStaticDiff);
                     }
                     self.stable_text = 0;
@@ -532,6 +533,12 @@ impl<P: CaptureProvider> DaemonEngine<P> {
                 self.high_motion_streak = 0;
                 if self.empty_retry_at.is_some() {
                     return Ok(TickOutcome::NoText);
+                }
+                if self.pipeline.has_active_buffer() {
+                    if !self.provider.context_valid(&ctx)? {
+                        return self.pause(now_ts, TickOutcome::SkippedPrivacy("window_changed"));
+                    }
+                    self.pipeline.observe_static(now_ts);
                 }
                 // Auto-flush buffered content after 20s of quiet reading on the same screen
                 if self.pipeline.secs_since_last_update(now_ts).unwrap_or(0) >= 20 {
@@ -650,6 +657,7 @@ impl<P: CaptureProvider> DaemonEngine<P> {
     }
 
     pub fn flush_to_db(&mut self, now_ts: i64) -> Result<Option<i64>> {
+        self.pipeline.finish_visit();
         let id = self.checkpoint()?;
         self.pipeline.flush(now_ts);
         Ok(id)

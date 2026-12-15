@@ -4,11 +4,13 @@
 
 ## 开始使用
 
-运行 `capy setup` 查看保存范围，确认后再授予 macOS 屏幕录制权限。如需只读预览，可运行 `capy setup --preview`。辅助功能权限有助于识别窗口和网址。无法确认目标窗口、窗口被遮挡或跨越显示器时，采集器会保守跳过。敏感窗口过滤可能遗漏内容。
+运行 `capy setup`。全新安装可以先选模式，再选择沿用过滤规则或只记录指定应用。空选会取消设置。确认启动后，根据提示授予屏幕录制和辅助功能权限。只想预览时用 `capy setup --preview`。已有安装沿用原配置。无法确认目标窗口时，采集器会跳过该窗口。
 
-全新安装时，无论使用引导还是直接执行 `capy start`，都默认使用 Full 模式，截图在本地保留 7 天，文字默认不过期。若不希望保存截图，可在启动采集前执行 `capy mode balanced`。已有安装沿用原有策略。可运行 `capy privacy --json` 查看实际生效的图片保留天数。
+Full 默认在本地保留 7 天截图。Balanced 仍需屏幕录制权限，但不保存新截图。文字默认不按天过期，14 天后的长文本可能被压缩。通过 `capy privacy --json` 核对实际设置。允许微信或整个浏览器可能记录私人内容。使用 `capy config allow` 可调整采集范围。
 
-按空格勾选允许查询的 AI 客户端，按回车确认。不勾选即可只在本地使用。重启刚配置的客户端，打开新对话。已在旧版本配置过的客户端，可运行 `capy grant codex` 等命令更新路径，再重启客户端。
+按空格勾选允许查询的客户端，回车确认。没有选择客户端时可仅在本地使用。保留完成页直到测试码保存成功，然后重启客户端，在新对话中问「用 Capy 查一下，刚才安装完成页上 CapyCheck 后面的数字是什么？」若终端不在允许范围内，可在已允许的应用里输入整行测试码。Lite 请使用「文本编辑」。不想测试可以按 Esc。
+
+`capy agents` 中的 `verified` 只说明工具调用成功。向导显示「Test record returned」时，核对助手是否回答了相同的数字。若查不到，请检查 `capy status` 和 `capy doctor`。`capy audit --details --limit 5` 可以核对最近返回的会话 ID、来源应用、内容类型和附图数量。旧日志可能缺少这些字段。审计无法证明模型最终采用了哪些内容。
 
 运行 `capy mode` 可以快速选择 Full、Balanced 或 Lite，按回车应用，按 Esc 取消。也可以在向导前运行 `capy mode lite`，仅通过辅助功能尝试读取 TextEdit 可见文本，不采集其他应用，也不回退截图。开发者跨应用接续可试用 `capy config set --mode balanced --event-capture on`。切换至 Lite 或 Balanced 不改变旧图片的清理期限。运行 `capy mode full` 恢复截图回放，原截图保留期为 0 天时将设为 7 天。
 
@@ -44,7 +46,7 @@ Capy 根据已保存的屏幕文字、应用、网址和窗口标题查找线索
 | `capy privacy pause` | 让使用本版本和同一数据目录的 MCP 服务拒绝后续查询，本地采集继续 |
 | `capy privacy resume` | 恢复 MCP 查询 |
 | `capy stop` | 保存当前片段并停止后台采集，已有历史仍可查询 |
-| `capy revoke codex` | 移除 Codex 中的 Capy 配置，重启该客户端后生效 |
+| `capy` | 在 Agent access 中取消勾选 Codex，保存并重启客户端 |
 | `capy clean --last 15m --dry-run` | 预览要删除的记录，确认范围后去掉 `--dry-run` 执行 |
 
 客户端配置列表不代表读取日志。授权的客户端可以将查询结果发送给模型服务商，暂停或删除本地记录无法撤回此前已发送的内容。MCP 默认只返回文字。要附带图片，本地必须开启 `capy config set --mcp-screenshots on`，并且客户端单次请求明确传入 `include_screenshots: true`。本地未保存图片时无图可发。
