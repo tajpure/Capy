@@ -277,7 +277,7 @@ Run `capy privacy` to check the current state. **Optional actions** lists comman
 
 **Upgrade**
 - Installed via Homebrew: `brew upgrade capy`
-- Installed via install script or offline bundle: `capy update`
+- Installed via install script or offline bundle: `capy upgrade`
 
 **Uninstall**
 

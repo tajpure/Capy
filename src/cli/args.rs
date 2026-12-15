@@ -98,8 +98,9 @@ pub(super) enum Commands {
     },
     /// Stop the running background `capyd` daemon cleanly (flushes active session)
     Stop,
-    /// Check for and install the latest Capy release (with SHA256 verification and daemon restart)
-    Update {
+    /// Upgrade Capy to the latest release (with SHA256 verification and daemon restart)
+    #[command(alias = "update")]
+    Upgrade {
         /// Only check if a newer release is available without installing
         #[arg(long)]
         check: bool,

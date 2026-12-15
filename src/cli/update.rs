@@ -262,7 +262,7 @@ pub(super) fn cmd_update(
             if homebrew {
                 println!("   Run: {}", ui.bold("brew upgrade capy"));
             } else {
-                println!("   Run: {}", ui.bold("capy update"));
+                println!("   Run: {}", ui.bold("capy upgrade"));
             }
         } else {
             println!(
@@ -300,7 +300,7 @@ pub(super) fn cmd_update(
 
     if !as_json {
         println!(
-            "Updating Capy {} → {}",
+            "Upgrading Capy {} → {}",
             ui.dim(CURRENT_VERSION),
             ui.bold(&latest_ver)
         );
@@ -469,7 +469,7 @@ pub(super) fn cmd_update(
     }
 
     println!(
-        "{}  Updated Capy to {}",
+        "{}  Upgraded Capy to {}",
         ui.green("✓"),
         ui.bold(&latest_ver)
     );

@@ -57,7 +57,7 @@ pub(super) fn run() -> Result<()> {
             request_permissions,
         ),
         Commands::Stop => cmd_stop(&paths),
-        Commands::Update { check, json } => update::cmd_update(
+        Commands::Upgrade { check, json } => update::cmd_update(
             &paths,
             cli.config.as_deref(),
             cli.data_dir.as_deref(),

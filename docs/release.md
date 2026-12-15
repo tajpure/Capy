@@ -1,6 +1,6 @@
 # Capy Release & Distribution Guide (Install Script + Homebrew)
 
-This guide covers how Capy builds, verifies, and publishes releases for both the **shell install script** (`scripts/install.sh` + `capy update`) and **Homebrew** (`brew install tajpure/tap/capy`).
+This guide covers how Capy builds, verifies, and publishes releases for both the **shell install script** (`scripts/install.sh` + `capy upgrade`) and **Homebrew** (`brew install tajpure/tap/capy`).
 
 ---
 
@@ -9,9 +9,9 @@ This guide covers how Capy builds, verifies, and publishes releases for both the
 | Channel | User Install Command | Upgrade Command | Source of Truth |
 | --- | --- | --- | --- |
 | **Homebrew Tap** | `brew install tajpure/tap/capy` | `brew upgrade capy` | `tajpure/homebrew-tap` (`Formula/capy.rb`) |
-| **Install Script** | `curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh \| sh` | `capy update` (or re-run `install.sh`) | GitHub Releases (`capy-vX.Y.Z-aarch64-apple-darwin.tar.gz` + `.sha256`) |
-| **Pinned Script** | `curl -fsSL https://github.com/tajpure/Capy/releases/download/vX.Y.Z/install.sh \| sh -s -- --version vX.Y.Z` | `capy update` | Exact GitHub Release assets |
-| **Offline Bundle** | Unzip `capy-vX.Y.Z-aarch64-apple-darwin-setup.zip` → open `Install.command` | `capy update` | GitHub Release `.zip` |
+| **Install Script** | `curl -fsSL https://raw.githubusercontent.com/tajpure/Capy/main/scripts/install.sh \| sh` | `capy upgrade` (or re-run `install.sh`) | GitHub Releases (`capy-vX.Y.Z-aarch64-apple-darwin.tar.gz` + `.sha256`) |
+| **Pinned Script** | `curl -fsSL https://github.com/tajpure/Capy/releases/download/vX.Y.Z/install.sh \| sh -s -- --version vX.Y.Z` | `capy upgrade` | Exact GitHub Release assets |
+| **Offline Bundle** | Unzip `capy-vX.Y.Z-aarch64-apple-darwin-setup.zip` → open `Install.command` | `capy upgrade` | GitHub Release `.zip` |
 
 ---
 

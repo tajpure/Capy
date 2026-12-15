@@ -1395,6 +1395,7 @@ fn handle_resume_context(
         data["conflicts"] = json!(bundle.conflicts);
     } else if let Some(primary) = bundle.primary_sessions.last() {
         data["recommended_session"] = json!(primary.id);
+        data["shuttle_url"] = json!(format!("capy://session/{}", primary.id));
         data["truncated_session_ids"] = json!(bundle.truncated_session_ids);
         if bundle.possible_hold {
             data["possible_hold"] = json!(true);

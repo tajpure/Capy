@@ -277,7 +277,7 @@ capy shuttle
 
 **升级**
 - 通过 Homebrew 安装：`brew upgrade capy`
-- 通过安装脚本或离线包安装：`capy update`
+- 通过安装脚本或离线包安装：`capy upgrade`
 
 **卸载**
 

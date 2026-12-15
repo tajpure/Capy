@@ -742,7 +742,7 @@ pub(super) fn cmd_status(paths: &CapyPaths, as_json: bool) -> Result<()> {
                 "{} {} available {}",
                 ui.amber("!"),
                 ui.bold(&format!("v{latest}")),
-                ui.dim("(run `capy update`)")
+                ui.dim("(run `capy upgrade`)")
             ),
         );
     }
