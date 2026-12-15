@@ -190,6 +190,30 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
 
+    private func setDetailTitle(
+        _ item: NSMenuItem,
+        _ text: String,
+        valueColor: NSColor = .labelColor,
+        semibold: Bool = false
+    ) {
+        item.title = text
+        let baseFont = NSFont.menuFont(ofSize: 0)
+        let valueFont = semibold
+            ? NSFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+            : baseFont
+        let attributed = NSMutableAttributedString(
+            string: text,
+            attributes: [.font: valueFont, .foregroundColor: valueColor]
+        )
+        if let range = text.range(of: "：") ?? text.range(of: ": ") {
+            attributed.setAttributes(
+                [.font: baseFont, .foregroundColor: NSColor.secondaryLabelColor],
+                range: NSRange(text.startIndex..<range.upperBound, in: text)
+            )
+        }
+        item.attributedTitle = attributed
+    }
+
     func menuWillOpen(_ menu: NSMenu) { updateCapture() }
 
     private func updateCapture() {
@@ -216,16 +240,25 @@ final class CapydMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         service.image = symbol(status.kind == .problem ? "exclamationmark.triangle" :
             status.kind == .stopped ? "circle" : status.kind == .starting ? "hourglass" : "checkmark.circle")
-        activity.title = status.title
-        savedTime.title = status.savedTitle
-        aiAccessStatus.title = status.aiAccessTitle
-        captureModeItem.title = status.captureModeTitle
-        permissionsItem.title = status.permissionsTitle
-        aiClientsItem.title = status.aiClientsTitle
-        todayItem.title = status.todayTitle
-        scheduleItem.title = status.scheduleTitle
-        resourcesItem.title = status.resourcesTitle
-        storageItem.title = status.storageTitle
+        setDetailTitle(
+            activity,
+            status.title,
+            valueColor: status.kind == .problem ? .systemOrange : .labelColor,
+            semibold: true
+        )
+        setDetailTitle(savedTime, status.savedTitle)
+        setDetailTitle(
+            aiAccessStatus,
+            status.aiAccessTitle,
+            valueColor: status.aiAccessPaused ? .systemOrange : .labelColor
+        )
+        setDetailTitle(captureModeItem, status.captureModeTitle)
+        setDetailTitle(permissionsItem, status.permissionsTitle)
+        setDetailTitle(aiClientsItem, status.aiClientsTitle)
+        setDetailTitle(todayItem, status.todayTitle)
+        setDetailTitle(scheduleItem, status.scheduleTitle)
+        setDetailTitle(resourcesItem, status.resourcesTitle)
+        setDetailTitle(storageItem, status.storageTitle)
         permissionAction.title = status.missingPermission?.settingsTitle ?? ""
         permissionAction.isHidden = status.missingPermission == nil
         aiPrivacyAction.title = status.aiAccessPaused

@@ -1,6 +1,11 @@
 use crate::cli::daemon::{start_daemon_background, wait_for_daemon_permissions};
+use crate::cli::onboarding::{
+    has_native_daemon_app, reset_stale_tcc, setup_native_app_permissions,
+    setup_terminal_fallback_permissions, stop_and_restart_daemon,
+};
+use crate::cli::prompt_line;
 use anyhow::{anyhow, Context, Result};
-use capy::bridge::MacOSCaptureProvider;
+use capy::bridge::{MacOSCaptureProvider, PermissionStatus};
 use capy::config::CapyPaths;
 use capy::daemon::{read_running_pid, request_daemon_stop, StartupPermissionMode};
 use capy::ui::{human_bytes, Theme};
@@ -432,6 +437,7 @@ pub(super) fn cmd_update(
 
     // 3. Restart capyd if it was running & verify macOS TCC permissions didn't silently drop
     let mut restarted = false;
+    let mut perms_status: Option<PermissionStatus> = None;
     let mut permissions_ok = true;
     if was_running {
         let spinner = Spinner::start(interactive, "Restarting capyd...");
@@ -444,10 +450,11 @@ pub(super) fn cmd_update(
         .is_ok()
         {
             restarted = true;
-            let perms = wait_for_daemon_permissions(paths, Duration::from_millis(900))
+            let perms = wait_for_daemon_permissions(paths, Duration::from_millis(1500))
                 .or_else(|| MacOSCaptureProvider::check_permissions_static().ok());
             if let Some(p) = perms {
                 permissions_ok = p.all_granted();
+                perms_status = Some(p);
             }
         }
         spinner.finish();
@@ -477,12 +484,87 @@ pub(super) fn cmd_update(
         println!("   {}", ui.green("Restarted capyd cleanly"));
     }
     if !permissions_ok {
-        println!(
-            "   {} {}",
-            ui.amber("!"),
-            ui.amber("macOS Screen Recording or Accessibility permission needs re-authorization after upgrade. Run `capy start --request-permissions`.")
-        );
+        guide_reauthorize_after_upgrade(&ui, paths, perms_status, interactive)?;
     }
+    Ok(())
+}
+
+fn missing_permissions_label(perms: Option<PermissionStatus>) -> &'static str {
+    match perms {
+        Some(p) if !p.screen_capture && !p.accessibility => "Screen Recording & Accessibility",
+        Some(p) if !p.screen_capture => "Screen Recording",
+        Some(p) if !p.accessibility => "Accessibility",
+        _ => "Screen Recording or Accessibility",
+    }
+}
+
+fn guide_reauthorize_after_upgrade(
+    ui: &Theme,
+    paths: &CapyPaths,
+    perms: Option<PermissionStatus>,
+    interactive: bool,
+) -> Result<()> {
+    let missing = missing_permissions_label(perms);
+    println!();
+    println!(
+        "  {} {}",
+        ui.amber("!"),
+        ui.amber(&format!(
+            "macOS {missing} permission was invalidated by the upgrade."
+        ))
+    );
+    println!(
+        "  {}",
+        ui.dim("macOS binds permissions to the previous app signature, so the stale entry must be removed before re-adding Capy.")
+    );
+
+    if interactive && io::stdin().is_terminal() {
+        let answer = prompt_line("  Clear stale Capy permission(s) and re-authorize now? [Y/n] ")?;
+        if answer
+            .as_deref()
+            .is_some_and(|a| matches!(a.trim().to_lowercase().as_str(), "" | "y" | "yes"))
+        {
+            let native_app = has_native_daemon_app();
+            if native_app {
+                let mut reset_any = false;
+                if perms.is_none_or(|p| !p.accessibility) && reset_stale_tcc("Accessibility") {
+                    reset_any = true;
+                }
+                if perms.is_none_or(|p| !p.screen_capture) && reset_stale_tcc("ScreenCapture") {
+                    reset_any = true;
+                }
+                if reset_any {
+                    println!(
+                        "  {} Cleared stale macOS permission entry for Capy.",
+                        ui.green("✓")
+                    );
+                } else {
+                    println!(
+                        "  {} In System Settings → Privacy & Security, select the old Capy entry and click `−` to remove it first.",
+                        ui.amber("•")
+                    );
+                }
+                let _ = stop_and_restart_daemon(paths);
+                setup_native_app_permissions(paths)?;
+            } else {
+                println!(
+                    "  {} In System Settings → Privacy & Security, select the old entry, click `−` to remove it, then re-add and enable it.",
+                    ui.amber("•")
+                );
+                setup_terminal_fallback_permissions(paths)?;
+            }
+            println!(
+                "  {} Permissions restored — Capy capture is active.",
+                ui.green("✓")
+            );
+            return Ok(());
+        }
+    }
+
+    println!("  To restore permissions manually:");
+    println!("    1. Open System Settings → Privacy & Security → {missing}.");
+    println!("    2. Select the old Capy entry and click `−` to remove it (toggling alone may not work).");
+    println!("    3. Click `+` to re-add Capy, or run `capy setup` to re-authorize automatically.");
     Ok(())
 }
 

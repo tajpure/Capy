@@ -327,7 +327,7 @@ fn host_terminal_label() -> String {
     }
 }
 
-fn has_native_daemon_app() -> bool {
+pub(super) fn has_native_daemon_app() -> bool {
     #[cfg(target_os = "macos")]
     {
         std::env::var_os("CAPY_NO_APP_LAUNCH").as_deref() != Some(std::ffi::OsStr::new("1"))
@@ -367,7 +367,7 @@ fn poll_stdin_line(timeout_ms: i32) -> io::Result<Option<Option<String>>> {
     }
 }
 
-fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
+pub(super) fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
     if read_running_pid(&paths.pid_file).is_some() {
         let _ = request_daemon_stop(&paths.pid_file);
         let deadline = Instant::now() + Duration::from_secs(4);
@@ -384,7 +384,7 @@ fn stop_and_restart_daemon(paths: &CapyPaths) -> Result<()> {
     Ok(())
 }
 
-fn reset_stale_tcc(service: &str) -> bool {
+pub(super) fn reset_stale_tcc(service: &str) -> bool {
     std::process::Command::new("/usr/bin/tccutil")
         .args(["reset", service, "com.capy.daemon"])
         .stdout(std::process::Stdio::null())
@@ -393,7 +393,7 @@ fn reset_stale_tcc(service: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
+pub(super) fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
     ensure_initialized(paths)?;
     if active_daemon_pid(&paths.pid_file).is_none() {
         start_daemon_background(
@@ -507,7 +507,7 @@ fn setup_native_app_permissions(paths: &CapyPaths) -> Result<()> {
     Ok(())
 }
 
-fn setup_terminal_fallback_permissions(paths: &CapyPaths) -> Result<()> {
+pub(super) fn setup_terminal_fallback_permissions(paths: &CapyPaths) -> Result<()> {
     let host = host_terminal_label();
     let mut permissions = MacOSCaptureProvider::check_permissions_static()?;
     if !permissions.accessibility {
