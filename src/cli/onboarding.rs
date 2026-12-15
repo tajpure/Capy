@@ -22,6 +22,25 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 pub(super) const PRIVACY_TITLE: &str = "Privacy";
+const SETUP_VERIFY_PROMPT: &str = "What number followed CapyCheck on my latest Capy setup screen?";
+
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(text.as_bytes()).is_err() {
+            return false;
+        }
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
 
 #[derive(ValueEnum, Debug, Clone, Copy)]
 pub enum PrivacyAction {
@@ -656,9 +675,21 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
     maybe_install_setup_skills(&ui, &target_clients)?;
     let mut final_lines = Vec::new();
     let test = SetupTest::new()?;
+    let mut copy_attempted = false;
+    let mut prompt_copied = false;
 
     ui.watch_page("Set up  /  Verification", |_width| {
-        let snapshot = collect_setup_readiness(paths, &target_clients, setup_started_at, &test);
+        let mut snapshot = collect_setup_readiness(paths, &target_clients, setup_started_at, &test);
+        if snapshot.saved
+            && !copy_attempted
+            && !snapshot.configured_clients.is_empty()
+            && !snapshot.paused
+            && !snapshot.returned
+        {
+            copy_attempted = true;
+            prompt_copied = copy_to_clipboard(SETUP_VERIFY_PROMPT);
+        }
+        snapshot.prompt_copied = prompt_copied;
         let (lines, hint) = render_setup_readiness(&ui, &snapshot);
         final_lines = lines.clone();
         (lines, hint)
@@ -687,6 +718,7 @@ struct SetupReadiness {
     saved: bool,
     returned: bool,
     paused: bool,
+    prompt_copied: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -875,6 +907,7 @@ fn collect_setup_readiness(
         saved: !saved_ids.is_empty(),
         returned,
         paused: capy::mcp::access_paused(&paths.db_file),
+        prompt_copied: false,
     }
 }
 
@@ -1055,9 +1088,15 @@ fn render_setup_readiness(ui: &Theme, state: &SetupReadiness) -> (Vec<String>, S
             } else if state.verified_client.is_some() {
                 lines.push("  Tool connected. This test code has not been returned yet.".into());
             }
-            lines.push(
-                "  Ask: What number followed CapyCheck on my latest Capy setup screen?".into(),
-            );
+            if state.prompt_copied {
+                lines.push(format!(
+                    "  Ask: {} {}",
+                    SETUP_VERIFY_PROMPT,
+                    ui.green("(copied to clipboard — paste with ⌘V)")
+                ));
+            } else {
+                lines.push(format!("  Ask: {SETUP_VERIFY_PROMPT}"));
+            }
             lines.push("  Use capy doctor if the client cannot read the saved record.".into());
         }
     }
@@ -1251,6 +1290,7 @@ mod tests {
             saved: false,
             returned: false,
             paused: false,
+            prompt_copied: false,
         };
         let (lines, hint) = render_setup_readiness(&ui, &pending);
         let text = lines.join("\n");
@@ -1262,10 +1302,13 @@ mod tests {
         assert!(hint.contains("Listening for test record"));
         let saved = SetupReadiness {
             saved: true,
+            prompt_copied: true,
             ..pending.clone()
         };
         let (lines, _) = render_setup_readiness(&ui, &saved);
-        assert!(lines.join("\n").contains("Restart Codex"));
+        let saved_text = lines.join("\n");
+        assert!(saved_text.contains("Restart Codex"));
+        assert!(saved_text.contains("copied to clipboard"));
 
         let verified = SetupReadiness {
             session_count: 3,
