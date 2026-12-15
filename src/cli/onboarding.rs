@@ -11,7 +11,7 @@ use capy::daemon::{
     request_daemon_screen_permission, request_daemon_stop, StartupPermissionMode,
 };
 use capy::db::CapyDb;
-use capy::init::discover_mcp_clients;
+use capy::init::{discover_mcp_clients, install_skill, skill_targets_for_clients};
 use capy::mcp::{load_mcp_verification, pause_marker, read_mcp_audit, setup_tag, McpAuditEntry};
 use capy::ui::{human_bytes, shorten_home, MenuSession, Report, SelectMenuItem, Theme};
 use chrono::Local;
@@ -653,6 +653,7 @@ pub fn setup(paths: &CapyPaths, preview: bool) -> Result<()> {
     let was_in_menu = MenuSession::active();
     let ui = Theme::detect();
     let target_clients = resolve_setup_clients(&access_result);
+    maybe_install_setup_skills(&ui, &target_clients)?;
     let mut final_lines = Vec::new();
     let test = SetupTest::new()?;
 
@@ -735,6 +736,72 @@ fn resolve_setup_clients(result: &AccessSelectionResult) -> Vec<(String, String)
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn maybe_install_setup_skills(ui: &Theme, target_clients: &[(String, String)]) -> Result<()> {
+    let Some(home) = dirs::home_dir() else {
+        return Ok(());
+    };
+    let client_ids: Vec<String> = target_clients.iter().map(|(id, _)| id.clone()).collect();
+    let pending: Vec<_> = skill_targets_for_clients(&home, &client_ids)
+        .into_iter()
+        .filter(|t| !t.up_to_date)
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    if MenuSession::active() {
+        ui.open_page("Set up  /  Agent Skill")?;
+    } else {
+        ui.print_section("Agent Skill (optional)");
+    }
+    println!(
+        "  Helps your assistant recall other windows automatically, even when you don't mention Capy."
+    );
+    for target in &pending {
+        let label = if target.installed {
+            format!("{} (update)", target.agent_name)
+        } else {
+            target.agent_name.to_string()
+        };
+        println!(
+            "  {} {}  →  {}",
+            ui.dim("•"),
+            ui.bold(&label),
+            ui.dim(&shorten_home(&target.path))
+        );
+    }
+    let Some(answer) = prompt_line("  Install Capy Agent Skill? [Y/n] ")? else {
+        println!(
+            "  {}",
+            ui.dim("Skipped. You can install it later with `npx skills add tajpure/capy`.")
+        );
+        return Ok(());
+    };
+    if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
+        for target in &pending {
+            match install_skill(&target.path) {
+                Ok(()) => println!(
+                    "  {} Installed Agent Skill for {} ({})",
+                    ui.green("✓"),
+                    target.agent_name,
+                    ui.dim(&shorten_home(&target.path))
+                ),
+                Err(e) => println!(
+                    "  {} Could not install Agent Skill for {}: {e:#}",
+                    ui.amber("!"),
+                    target.agent_name
+                ),
+            }
+        }
+    } else {
+        println!(
+            "  {}",
+            ui.dim("Skipped. You can install it later with `npx skills add tajpure/capy`.")
+        );
+    }
+    Ok(())
 }
 
 fn collect_setup_readiness(

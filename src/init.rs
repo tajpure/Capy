@@ -7,10 +7,15 @@ use std::path::{Path, PathBuf};
 
 mod clients;
 mod formats;
+mod skills;
 
 use clients::CLIENTS;
 pub use clients::{client_next_step, normalize_client_id, SUPPORTED_CLIENT_IDS};
 use formats::ConfigFormat;
+pub use skills::{
+    discover_installed_skills, install_skill, remove_skill, skill_path_for_client,
+    skill_targets_for_clients, SkillTarget, CAPY_SKILL_MD,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentClientStatus {

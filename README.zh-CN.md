@@ -82,10 +82,10 @@ capy setup
 ```
 
 1. 选择保存方式和允许采集的应用，核对后确认启动。按 macOS 提示授予「屏幕录制」和「辅助功能」权限。
-2. 用空格勾选 AI 客户端，回车保存。让完成页上的 `CapyCheck` 测试码保持可见，等向导提示已保存。
+2. 用空格勾选 AI 客户端，回车保存；若所选客户端支持 Agent Skill，可按提示确认一并安装。让完成页上的 `CapyCheck` 测试码保持可见，等向导提示已保存。
 3. 重启已接入的客户端，打开新对话，问「用 Capy 查一下，刚才安装完成页上 CapyCheck 后面的数字是什么？」核对答案。
 
-终端不在采集范围内时，可把测试行写进允许的应用。Lite 仅支持「文本编辑」。随时按 Esc 跳过测试。已安装的版本若没有测试码，可展开下方手动验证。可选的 [Agent Skill](./skills/capy/SKILL.md) 会引导助手在你提到其他窗口时主动查找记录。
+终端不在采集范围内时，可把测试行写进允许的应用。Lite 仅支持「文本编辑」。随时按 Esc 跳过测试。已安装的版本若没有测试码，可展开下方手动验证。可选的 [Agent Skill](./skills/capy/SKILL.md) 会在配置向导中提供安装选项，引导助手在你提到其他窗口时主动查找记录。
 
 <details>
 <summary>安装脚本</summary>
@@ -181,6 +181,10 @@ Capy 只查询已保存的记录。Full 模式支持截图回放，Balanced 模�
 
 <details>
 <summary>安装 Agent Skill（可选）</summary>
+
+`capy setup` 会为已选且支持 Skills 的主流客户端（如 Claude Code、Codex、Cursor、Antigravity、Gemini CLI、OpenCode 等）提供一键安装内置 [Agent Skill](./skills/capy/SKILL.md) 的选项，`capy uninstall` 时也会自动清理。
+
+如果跳过了该步骤，或需要为其他客户端单独安装，可运行：
 
 ```sh
 npx skills add tajpure/capy

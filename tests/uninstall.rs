@@ -172,6 +172,22 @@ fn non_interactive_runs_need_yes() {
 }
 
 #[test]
+fn removes_installed_agent_skills_and_respects_dry_run() {
+    let home = Home::new("skills");
+    let skill = home.write(".codex/skills/capy/SKILL.md", capy::init::CAPY_SKILL_MD);
+    assert!(skill.exists());
+
+    let dry = json(&home.run(&["uninstall", "--dry-run", "--json"]));
+    assert!(dry["removed_skills"].as_array().unwrap().is_empty());
+    assert!(skill.exists());
+
+    let report = json(&home.run(&["uninstall", "--yes", "--json"]));
+    assert_eq!(report["removed_skills"].as_array().unwrap().len(), 1);
+    assert!(!skill.exists());
+    assert!(!skill.parent().unwrap().exists());
+}
+
+#[test]
 fn keychain_delete_of_an_unknown_account_is_a_harmless_no_op() {
     // Exercises the Security.framework FFI without touching any real Capy key.
     // Sandboxed runners without Keychain access report errSecParam (-50) instead.

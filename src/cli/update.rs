@@ -3,13 +3,18 @@ use anyhow::{anyhow, Context, Result};
 use capy::bridge::MacOSCaptureProvider;
 use capy::config::CapyPaths;
 use capy::daemon::{read_running_pid, request_daemon_stop, StartupPermissionMode};
-use capy::ui::Theme;
+use capy::ui::{human_bytes, Theme};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::thread;
 use std::time::Duration;
 
@@ -17,6 +22,72 @@ const REPO: &str = "tajpure/Capy";
 const TARGET: &str = "aarch64-apple-darwin";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CACHE_TTL_SECS: i64 = 24 * 3600;
+const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+struct Spinner {
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+    active: bool,
+}
+
+impl Spinner {
+    fn start(enabled: bool, label: impl Into<String>) -> Self {
+        if !enabled {
+            return Self {
+                stop: Arc::new(AtomicBool::new(true)),
+                handle: None,
+                active: false,
+            };
+        }
+        let label = label.into();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let handle = thread::spawn(move || {
+            let mut idx = 0usize;
+            while !stop_flag.load(Ordering::Relaxed) {
+                let frame = SPINNER_FRAMES[idx % SPINNER_FRAMES.len()];
+                let _ = write!(io::stderr(), "\r\x1b[2K  {frame} {label}");
+                let _ = io::stderr().flush();
+                idx = idx.wrapping_add(1);
+                thread::sleep(Duration::from_millis(80));
+            }
+            let _ = write!(io::stderr(), "\r\x1b[2K");
+            let _ = io::stderr().flush();
+        });
+        Self {
+            stop,
+            handle: Some(handle),
+            active: true,
+        }
+    }
+
+    fn finish(mut self) {
+        self.stop_now();
+    }
+
+    fn stop_now(&mut self) {
+        if self.active {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+            self.active = false;
+        }
+    }
+}
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        self.stop_now();
+    }
+}
+
+fn with_spinner<T>(enabled: bool, label: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let spinner = Spinner::start(enabled, label);
+    let res = f();
+    spinner.finish();
+    res
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct VersionCache {
@@ -155,12 +226,13 @@ pub(super) fn cmd_update(
     as_json: bool,
 ) -> Result<()> {
     let ui = Theme::detect();
+    let interactive = !as_json && io::stdout().is_terminal() && io::stderr().is_terminal();
     let current_exe = std::env::current_exe().context("Cannot resolve current `capy` binary")?;
     let install_dir = current_exe
         .parent()
         .ok_or_else(|| anyhow!("Cannot determine install directory"))?;
 
-    let latest_tag = fetch_latest_tag()?;
+    let latest_tag = with_spinner(interactive, "Checking for updates...", fetch_latest_tag)?;
     let latest_ver = latest_tag.trim_start_matches('v').to_string();
     write_version_cache(&paths.data_dir, &latest_ver);
     let has_update = is_newer_version(CURRENT_VERSION, &latest_ver);
@@ -228,7 +300,7 @@ pub(super) fn cmd_update(
 
     if !as_json {
         println!(
-            "Updating Capy {} → {} ...",
+            "Updating Capy {} → {}",
             ui.dim(CURRENT_VERSION),
             ui.bold(&latest_ver)
         );
@@ -253,80 +325,132 @@ pub(super) fn cmd_update(
     let archive_path = tmp_dir.join(&archive_name);
     let sha_path = tmp_dir.join(format!("{archive_name}.sha256"));
 
-    for (url, dest) in [
-        (format!("{base_url}/{archive_name}"), &archive_path),
-        (format!("{base_url}/{archive_name}.sha256"), &sha_path),
-    ] {
-        let status = Command::new("curl")
-            .args(["-fsSL", "--max-time", "60", &url, "-o"])
-            .arg(dest)
+    let archive_url = format!("{base_url}/{archive_name}");
+    if interactive {
+        println!("  Downloading {} ...", ui.dim(&archive_name));
+    }
+    let archive_status = if interactive {
+        Command::new("curl")
+            .args([
+                "-fL",
+                "--progress-bar",
+                "--max-time",
+                "60",
+                &archive_url,
+                "-o",
+            ])
+            .arg(&archive_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
             .status()
-            .with_context(|| format!("Failed to download {url}"))?;
-        anyhow::ensure!(status.success(), "Download failed for {url}");
+            .with_context(|| format!("Failed to download {archive_url}"))?
+    } else {
+        Command::new("curl")
+            .args(["-fsSL", "--max-time", "60", &archive_url, "-o"])
+            .arg(&archive_path)
+            .status()
+            .with_context(|| format!("Failed to download {archive_url}"))?
+    };
+    anyhow::ensure!(
+        archive_status.success(),
+        "Download failed for {archive_url}"
+    );
+    if interactive {
+        let size = fs::metadata(&archive_path)
+            .map(|m| format!(" ({})", human_bytes(m.len())))
+            .unwrap_or_default();
+        println!(
+            "  {} Downloaded {}{}",
+            ui.green("✓"),
+            ui.dim(&archive_name),
+            ui.dim(&size)
+        );
     }
 
-    verify_sha256(&archive_path, &sha_path)?;
+    let sha_url = format!("{base_url}/{archive_name}.sha256");
+    with_spinner(interactive, "Verifying SHA256 checksum...", || {
+        let sha_status = Command::new("curl")
+            .args(["-fsSL", "--max-time", "30", &sha_url, "-o"])
+            .arg(&sha_path)
+            .status()
+            .with_context(|| format!("Failed to download {sha_url}"))?;
+        anyhow::ensure!(sha_status.success(), "Download failed for {sha_url}");
+        verify_sha256(&archive_path, &sha_path)
+    })?;
+    if interactive {
+        println!("  {} Verified SHA256 checksum", ui.green("✓"));
+    }
 
-    let tar_status = Command::new("tar")
-        .args(["-xzf"])
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&tmp_dir)
-        .status()
-        .context("Failed to extract release archive")?;
-    anyhow::ensure!(tar_status.success(), "tar extraction failed");
-
-    // 1. Gracefully stop old capyd (flushes active session) & stale menu bar helper
     let was_running = read_running_pid(&paths.pid_file).is_some();
-    if was_running {
-        let _ = request_daemon_stop(&paths.pid_file);
-        for _ in 0..40 {
-            if read_running_pid(&paths.pid_file).is_none() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(125));
-        }
-    }
-    let _ = Command::new("pkill").args(["-x", "CapydMenu"]).status();
+    with_spinner(interactive, "Extracting and installing...", || {
+        let tar_status = Command::new("tar")
+            .args(["-xzf"])
+            .arg(&archive_path)
+            .arg("-C")
+            .arg(&tmp_dir)
+            .status()
+            .context("Failed to extract release archive")?;
+        anyhow::ensure!(tar_status.success(), "tar extraction failed");
 
-    // 2. Atomically replace binaries & sibling app bundles
-    for bin in ["capy", "capyd"] {
-        let src = tmp_dir.join(bin);
-        if src.is_file() {
-            atomic_replace_binary(&src, &install_dir.join(bin))?;
-        }
-    }
-    for app in ["Capy.app", "CapydMenu.app", "CapyShuttle.app"] {
-        let src = tmp_dir.join(app);
-        if src.is_dir() {
-            let dst = install_dir.join(app);
-            if dst.exists() {
-                let _ = fs::remove_dir_all(&dst);
+        // 1. Gracefully stop old capyd (flushes active session) & stale menu bar helper
+        if was_running {
+            let _ = request_daemon_stop(&paths.pid_file);
+            for _ in 0..40 {
+                if read_running_pid(&paths.pid_file).is_none() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(125));
             }
-            let cp = Command::new("cp").arg("-R").arg(&src).arg(&dst).status()?;
-            anyhow::ensure!(cp.success(), "Failed to update {app}");
         }
+        let _ = Command::new("pkill").args(["-x", "CapydMenu"]).status();
+
+        // 2. Atomically replace binaries & sibling app bundles
+        for bin in ["capy", "capyd"] {
+            let src = tmp_dir.join(bin);
+            if src.is_file() {
+                atomic_replace_binary(&src, &install_dir.join(bin))?;
+            }
+        }
+        for app in ["Capy.app", "CapydMenu.app", "CapyShuttle.app"] {
+            let src = tmp_dir.join(app);
+            if src.is_dir() {
+                let dst = install_dir.join(app);
+                if dst.exists() {
+                    let _ = fs::remove_dir_all(&dst);
+                }
+                let cp = Command::new("cp").arg("-R").arg(&src).arg(&dst).status()?;
+                anyhow::ensure!(cp.success(), "Failed to update {app}");
+            }
+        }
+        capy::macos_apps::register_shuttle_app(&install_dir.join("CapyShuttle.app"));
+        Ok(())
+    })?;
+    if interactive {
+        println!("  {} Installed binaries and apps", ui.green("✓"));
     }
-    capy::macos_apps::register_shuttle_app(&install_dir.join("CapyShuttle.app"));
 
     // 3. Restart capyd if it was running & verify macOS TCC permissions didn't silently drop
     let mut restarted = false;
     let mut permissions_ok = true;
-    if was_running
-        && start_daemon_background(
+    if was_running {
+        let spinner = Spinner::start(interactive, "Restarting capyd...");
+        if start_daemon_background(
             paths,
             custom_cfg,
             custom_data,
             StartupPermissionMode::CheckOnly,
         )
         .is_ok()
-    {
-        restarted = true;
-        let perms = wait_for_daemon_permissions(paths, Duration::from_millis(900))
-            .or_else(|| MacOSCaptureProvider::check_permissions_static().ok());
-        if let Some(p) = perms {
-            permissions_ok = p.all_granted();
+        {
+            restarted = true;
+            let perms = wait_for_daemon_permissions(paths, Duration::from_millis(900))
+                .or_else(|| MacOSCaptureProvider::check_permissions_static().ok());
+            if let Some(p) = perms {
+                permissions_ok = p.all_granted();
+            }
         }
+        spinner.finish();
     }
 
     if as_json {

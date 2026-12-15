@@ -82,10 +82,10 @@ capy setup
 ```
 
 1. Choose a capture mode and which apps to record. Review the settings, confirm capture, then grant Screen Recording and Accessibility when prompted.
-2. Select AI clients with Space and save with Enter. Keep the `CapyCheck` code visible until setup confirms it has been saved.
+2. Select AI clients with Space and save with Enter; confirm the optional Agent Skill prompt for supported clients if you want automatic recall. Keep the `CapyCheck` code visible until setup confirms it has been saved.
 3. Restart a connected client, open a new chat and ask “Use Capy to find the number after CapyCheck on my latest setup screen.” Compare the answer with the code.
 
-If Terminal is excluded, type the test line in an allowed app. Lite requires TextEdit. Press Esc to skip. If your installed version has no test code, use the manual check below. The optional [Agent Skill](./skills/capy/SKILL.md) guides assistants to look up references to other windows.
+If Terminal is excluded, type the test line in an allowed app. Lite requires TextEdit. Press Esc to skip. If your installed version has no test code, use the manual check below. The optional [Agent Skill](./skills/capy/SKILL.md) is offered during `capy setup` and guides assistants to look up references to other windows.
 
 <details>
 <summary>Install script</summary>
@@ -181,6 +181,10 @@ Run `codex mcp get capy` to check your connection settings.
 
 <details>
 <summary>Install the optional Agent Skill</summary>
+
+`capy setup` offers to install the built-in [Agent Skill](./skills/capy/SKILL.md) for selected clients with a standard skills directory (such as Claude Code, Codex, Cursor, Antigravity, Gemini CLI and OpenCode), and `capy uninstall` removes it automatically.
+
+If you skipped that step or want to install it separately for another client, run:
 
 ```sh
 npx skills add tajpure/capy

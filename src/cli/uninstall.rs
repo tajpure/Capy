@@ -9,7 +9,10 @@ use crate::cli::prompt_line;
 use anyhow::{bail, Result};
 use capy::config::CapyPaths;
 use capy::daemon::{read_running_pid, request_daemon_stop};
-use capy::init::{configure_mcp_clients, discover_mcp_clients};
+use capy::init::{
+    configure_mcp_clients, discover_installed_skills, discover_mcp_clients, remove_skill,
+    SkillTarget,
+};
 use capy::ui::{shorten_home, Theme};
 use serde::Serialize;
 use std::fs;
@@ -27,6 +30,7 @@ struct Report {
     purge: bool,
     daemon_stopped: bool,
     revoked_clients: Vec<String>,
+    removed_skills: Vec<String>,
     launch_agent_removed: bool,
     data_removed: bool,
     config_removed: bool,
@@ -39,6 +43,7 @@ struct Report {
 struct Plan {
     daemon_running: bool,
     clients: Vec<(String, String)>,
+    skills: Vec<SkillTarget>,
     launch_agent: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     config_file: Option<PathBuf>,
@@ -64,6 +69,7 @@ pub(super) fn cmd_uninstall(paths: &CapyPaths, args: UninstallArgs) -> Result<()
             .filter(|c| c.mcp_enabled)
             .map(|c| (c.id, c.agent_name))
             .collect(),
+        skills: discover_installed_skills(&home),
         launch_agent: Some(home.join(LAUNCH_AGENT)).filter(|p| p.exists()),
         data_dir: purge.then(|| paths.data_dir.clone()).filter(|p| p.exists()),
         config_file: purge
@@ -152,6 +158,18 @@ pub(super) fn cmd_uninstall(paths: &CapyPaths, args: UninstallArgs) -> Result<()
         }
     }
 
+    // 3b. Remove installed Capy Agent Skills from known client directories.
+    for skill in &plan.skills {
+        match remove_skill(&skill.path) {
+            Ok(true) => report.removed_skills.push(shorten_home(&skill.path)),
+            Ok(false) => {}
+            Err(e) => report.warnings.push(format!(
+                "Could not remove Agent Skill {}: {e:#}",
+                shorten_home(&skill.path)
+            )),
+        }
+    }
+
     // 4. Optional purge. The Keychain key goes last, and only after the data is gone.
     if purge {
         let account = capy::db::db_key_account(&paths.db_file);
@@ -226,6 +244,13 @@ fn print_plan(ui: &Theme, plan: &Plan, paths: &CapyPaths, purge: bool, dry_run: 
     } else {
         let names: Vec<&str> = plan.clients.iter().map(|(_, n)| n.as_str()).collect();
         line(format!("Remove Capy MCP access from: {}", names.join(", ")));
+    }
+    if !plan.skills.is_empty() {
+        let paths: Vec<String> = plan.skills.iter().map(|s| shorten_home(&s.path)).collect();
+        line(format!(
+            "Remove Capy Agent Skill from: {}",
+            paths.join(", ")
+        ));
     }
     if purge {
         line(format!(
@@ -331,7 +356,7 @@ fn manual_steps(purge: bool) -> Vec<String> {
             .to_string(),
     );
     steps.push(
-        "If you installed the Capy Agent Skill, delete its `capy` folder from your client's skills directory.".to_string(),
+        "If you installed the Capy Agent Skill in another location, delete its `capy` folder from that client's skills directory.".to_string(),
     );
     steps
 }
@@ -353,6 +378,12 @@ fn finish(ui: &Theme, report: &Report, json: bool) -> Result<()> {
             ok(format!(
                 "Removed Capy MCP access from {}",
                 report.revoked_clients.join(", ")
+            ));
+        }
+        if !report.removed_skills.is_empty() {
+            ok(format!(
+                "Removed Capy Agent Skill from {}",
+                report.removed_skills.join(", ")
             ));
         }
         if report.data_removed {
