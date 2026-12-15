@@ -1,7 +1,7 @@
 class Capy < Formula
   desc "Local cross-window context sharing tool for macOS"
   homepage "https://github.com/tajpure/Capy"
-  version "0.3.4"
+  version "0.4.0"
   license "GPL-3.0-only"
 
   depends_on macos: :sonoma
