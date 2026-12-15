@@ -208,6 +208,17 @@ main() {
     fi
   done
 
+  if [ "${CAPY_SKIP_LSREGISTER:-0}" != "1" ]; then
+    lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [ -x "$lsregister" ]; then
+      for app in Capy.app CapydMenu.app CapyShuttle.app; do
+        if [ -d "${INSTALL_DIR}/${app}" ]; then
+          "$lsregister" -f "${INSTALL_DIR}/${app}" >/dev/null 2>&1 || true
+        fi
+      done
+    fi
+  fi
+
   installed_ver="$("${INSTALL_DIR}/capy" --version 2>/dev/null || printf 'capy')"
   say "✅ Installed ${installed_ver} to ${INSTALL_DIR}"
 

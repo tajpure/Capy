@@ -11,6 +11,53 @@ pub fn locate_daemon_app() -> Result<PathBuf> {
     locate_app("Capy.app")
 }
 
+/// Register `CapyShuttle.app` with macOS LaunchServices so `capy://` deep links resolve
+/// even when the bundle lives outside `/Applications` (e.g. `~/.local/bin` or Homebrew `libexec`).
+pub fn register_shuttle_app(app: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var_os("CAPY_SKIP_LSREGISTER").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        if !app.is_dir() {
+            return;
+        }
+        const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+        // Refresh sibling daemon/menu bundles too so older LaunchServices entries that
+        // mistakenly claimed `capy://` drop the scheme once updated without CFBundleURLTypes.
+        if let Some(parent) = app.parent() {
+            for sibling in ["Capy.app", "CapydMenu.app"] {
+                let path = parent.join(sibling);
+                if path.is_dir() {
+                    let _ = std::process::Command::new(LSREGISTER)
+                        .args(["-f"])
+                        .arg(&path)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+            }
+        }
+        let _ = std::process::Command::new(LSREGISTER)
+            .args(["-f"])
+            .arg(app)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Best-effort registration of the sibling `CapyShuttle.app` bundle for `capy://` URLs.
+pub fn register_shuttle_url_scheme() {
+    if let Ok(app) = locate_shuttle_app() {
+        register_shuttle_app(&app);
+    }
+}
+
 /// Launch `Capy.app` (`capyd`) via LaunchServices so macOS TCC attributes Screen Recording,
 /// Accessibility, and Automation permissions to Capy rather than the caller's terminal.
 #[cfg(target_os = "macos")]

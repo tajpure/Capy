@@ -59,7 +59,22 @@ if [ "${1:-}" = "--test-reading" ]; then
 fi
 
 finish_bundle() {
-  local SIGN_ID bundle="$1" executable="$2" display="$3" identifier="$4"
+  local SIGN_ID bundle="$1" executable="$2" display="$3" identifier="$4" register_url="${5:-no}"
+  local url_types=""
+  if [ "$register_url" = "yes" ]; then
+    url_types='    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.capy.shuttle.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>capy</string>
+            </array>
+        </dict>
+    </array>
+'
+  fi
   if [ -f "$ROOT_DIR/assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/assets/AppIcon.icns" "$bundle/Contents/Resources/AppIcon.icns"
   fi
@@ -85,18 +100,7 @@ finish_bundle() {
     <string>${executable}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLName</key>
-            <string>com.capy.shuttle.deeplink</string>
-            <key>CFBundleURLSchemes</key>
-            <array>
-                <string>capy</string>
-            </array>
-        </dict>
-    </array>
-    <key>CFBundlePackageType</key>
+${url_types}    <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
@@ -167,4 +171,4 @@ swiftc \
   "$ROOT_DIR/macos-shuttle/Sources/CapyShuttleApp.swift" \
   -o "$APP_DIR/Contents/MacOS/CapyShuttle"
 
-finish_bundle "$APP_DIR" CapyShuttle "Capy Shuttle" com.capy.shuttle
+finish_bundle "$APP_DIR" CapyShuttle "Capy Shuttle" com.capy.shuttle yes

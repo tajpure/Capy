@@ -124,6 +124,7 @@ pub(super) fn start_daemon_background(
 
     #[cfg(target_os = "macos")]
     if std::env::var_os("CAPY_NO_APP_LAUNCH").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        capy::macos_apps::register_shuttle_url_scheme();
         if let Ok(app) = capy::macos_apps::locate_daemon_app() {
             capy::macos_apps::launch_daemon_app(
                 &app,

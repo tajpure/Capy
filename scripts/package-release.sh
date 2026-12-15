@@ -106,7 +106,7 @@ fi
 # Smoke-test offline install script into a disposable directory
 SMOKE_DIR="$(mktemp -d)"
 trap 'rm -rf "$SMOKE_DIR"' EXIT
-sh "$DIST_DIR/install.sh" --offline "$ARCHIVE_PATH" --dir "$SMOKE_DIR" >/dev/null
+CAPY_SKIP_LSREGISTER=1 sh "$DIST_DIR/install.sh" --offline "$ARCHIVE_PATH" --dir "$SMOKE_DIR" >/dev/null
 INSTALLED_VER="$("$SMOKE_DIR/capy" --version)"
 case "$INSTALLED_VER" in
   *"$VERSION"*) ;;

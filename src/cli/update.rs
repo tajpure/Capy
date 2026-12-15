@@ -307,6 +307,7 @@ pub(super) fn cmd_update(
             anyhow::ensure!(cp.success(), "Failed to update {app}");
         }
     }
+    capy::macos_apps::register_shuttle_app(&install_dir.join("CapyShuttle.app"));
 
     // 3. Restart capyd if it was running & verify macOS TCC permissions didn't silently drop
     let mut restarted = false;

@@ -15,6 +15,7 @@ pub(super) fn cmd_shuttle(
 ) -> Result<()> {
     request_daemon_flush(&paths.pid_file);
     let app_bundle = locate_shuttle_app()?;
+    capy::macos_apps::register_shuttle_app(&app_bundle);
     let current_exe = std::env::current_exe().ok();
 
     let mut cmd = Command::new("open");
